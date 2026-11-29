@@ -73,6 +73,7 @@ typedef struct {
     uint32_t id_next;
     uint16_t seq;            /* sequence number of the last request sent */
     uint8_t  xtest_opcode;   /* 0 when XTEST is missing */
+    uint8_t  xres_opcode;    /* 0 when X-Resource is missing */
     uint8_t  rbuf[X11_RBUF_SIZE];
     uint32_t rlen;
     uint8_t  evq[X11_EVQ_SIZE][X11_EVENT_SIZE];
@@ -88,6 +89,11 @@ typedef struct {
 /* Connect to display :`display` and run the connection setup. 0 or < 0. */
 int32_t x11_connect(x11_conn_t *c, uint32_t display, uint32_t timeout_ms);
 void    x11_disconnect(x11_conn_t *c);
+
+/* How many clients besides this connection (and the server's own) are
+ * connected -- X-Resource's QueryClients. -1 when the server lacks
+ * X-Resource or the request failed. */
+int32_t x11_count_other_clients(x11_conn_t *c);
 
 /* Read whatever the server has sent and queue its events. Returns 1 when an
  * event is available afterwards. Never blocks. */

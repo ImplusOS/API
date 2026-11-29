@@ -214,16 +214,20 @@ static int text_w_n(const char *s, int n, float px)
     float sc = stbtt_ScaleForPixelHeight(&g_font, px);
     const unsigned char *p = (const unsigned char *)s;
     const unsigned char *end = n < 0 ? NULL : p + n;
-    int w = 0, prev = 0;
+    /* Advances add up in fractions of a pixel, as text() places glyphs:
+     * truncating each one made a 12 px space 1 px wide and squeezed every
+     * line by up to a pixel a character. */
+    float w = 0.0f;
+    int prev = 0;
     while (*p && (!end || p < end)) {
         int cp = next_cp(&p);
-        if (prev) w += (int)((float)stbtt_GetCodepointKernAdvance(&g_font, prev, cp) * sc);
+        if (prev) w += (float)stbtt_GetCodepointKernAdvance(&g_font, prev, cp) * sc;
         int adv, lsb;
         stbtt_GetCodepointHMetrics(&g_font, cp, &adv, &lsb);
-        w += (int)((float)adv * sc);
+        w += (float)adv * sc;
         prev = cp;
     }
-    return w;
+    return (int)(w + 0.5f);
 }
 
 static void glyph(ui_canvas_t *c, int x, int y, int cp, float sc, uint32_t col)
@@ -253,15 +257,16 @@ static void text(ui_canvas_t *c, int x, int top, const char *s, float px,
     int asc, desc, gap;
     stbtt_GetFontVMetrics(&g_font, &asc, &desc, &gap);
     int baseline = top + (int)((float)asc * sc);
-    int pen = x, prev = 0;
+    float pen = (float)x;
+    int prev = 0;
     for (const unsigned char *p = (const unsigned char *)s; *p;) {
         int cp = next_cp(&p);
         int adv, lsb;
         stbtt_GetCodepointHMetrics(&g_font, cp, &adv, &lsb);
-        if (clip_w > 0 && pen + (int)((float)adv * sc) > x + clip_w) break;
-        if (prev) pen += (int)((float)stbtt_GetCodepointKernAdvance(&g_font, prev, cp) * sc);
-        if (cp != ' ') glyph(c, pen, baseline, cp, sc, col);
-        pen += (int)((float)adv * sc);
+        if (clip_w > 0 && pen + (float)adv * sc > (float)(x + clip_w) + 0.5f) break;
+        if (prev) pen += (float)stbtt_GetCodepointKernAdvance(&g_font, prev, cp) * sc;
+        if (cp != ' ') glyph(c, (int)(pen + 0.5f), baseline, cp, sc, col);
+        pen += (float)adv * sc;
         prev = cp;
     }
 }
@@ -290,6 +295,18 @@ static const char *const k_icon_file[UI_ICON_COUNT] = {
     [UI_ICON_APPS]     = "apps",         [UI_ICON_MEMORY]   = "memory",
     [UI_ICON_SETTINGS] = "settings",     [UI_ICON_RESTART]  = "restart_alt",
     [UI_ICON_MENU]     = "menu",
+    [UI_ICON_COPY]     = "content_copy", [UI_ICON_CUT]      = "content_cut",
+    [UI_ICON_PASTE]    = "content_paste",[UI_ICON_FOLDER_OPEN] = "folder_open",
+    [UI_ICON_NEW_FOLDER] = "create_new_folder",
+    [UI_ICON_RENAME]   = "drive_file_rename_outline",
+    [UI_ICON_DOWNLOAD] = "download",     [UI_ICON_IMAGE]    = "image",
+    [UI_ICON_PROGRAM]  = "desktop_windows", [UI_ICON_SORT]  = "sort",
+    [UI_ICON_MORE]     = "more_horiz",   [UI_ICON_CHEVRON_RIGHT] = "chevron_right",
+    [UI_ICON_CHEVRON_DOWN] = "expand_more", [UI_ICON_COMPUTER] = "computer",
+    [UI_ICON_OPEN_EXTERNAL] = "open_in_new", [UI_ICON_ARCHIVE] = "folder_zip",
+    [UI_ICON_LINK]     = "link",         [UI_ICON_TERMINAL] = "terminal",
+    [UI_ICON_INFO]     = "info",         [UI_ICON_WARNING]  = "warning",
+    [UI_ICON_ERROR]    = "error",
 };
 
 static struct { uint8_t *alpha; int w, h; bool tried; } g_icons[UI_ICON_COUNT];
@@ -368,6 +385,24 @@ void ui_draw_icon(ui_canvas_t *c, int32_t x, int32_t y, int32_t size, ui_icon_t 
     if (c) icon(c, c->ox + x, c->oy + y, size, k, col);
 }
 int32_t ui_text_width(const char *s, float px) { return text_w_n(s, -1, px); }
+
+void ui_draw_image(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
+                   const uint32_t *argb, int32_t stride)
+{
+    if (!c || !argb || w <= 0 || h <= 0) return;
+    int x0 = c->ox + x, y0 = c->oy + y;
+    int i0 = x0 < c->cx0 ? c->cx0 - x0 : 0, j0 = y0 < c->cy0 ? c->cy0 - y0 : 0;
+    int i1 = x0 + w > c->cx1 ? c->cx1 - x0 : w, j1 = y0 + h > c->cy1 ? c->cy1 - y0 : h;
+    for (int j = j0; j < j1; ++j) {
+        const uint32_t *src = argb + (int64_t)j * stride;
+        uint32_t *dst = &c->px[(y0 + j) * c->stride + x0];
+        for (int i = i0; i < i1; ++i) {
+            uint32_t s = src[i];
+            if ((s >> 24) == 0xFFu) dst[i] = s;
+            else if (s >> 24) dst[i] = blend(s, dst[i]);
+        }
+    }
+}
 
 /* ----------------------------------------------------------------- tree */
 
@@ -1018,6 +1053,7 @@ _Noreturn void ui_run(void)
 
         input_keyboard_event_t ke;
         while (window_input_keyboard_poll(&ke) > 0) {
+            app->modifiers = ke.modifiers;
             if (!ke.pressed) continue;
             g_dirty = true;
             if (app->on_key && app->on_key(&ke)) continue;

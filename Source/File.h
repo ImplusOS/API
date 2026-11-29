@@ -2,12 +2,21 @@
 
 #include <stdint.h>
 
+/* One directory entry, exactly as the kernel writes it (vfs_dirent_t in
+ * Kernel/Source/include/kernel/interfaces/vfs_dirent.h). This used to be
+ * a FAT-style {name[260], size, first_cluster, attributes} record the
+ * kernel never filled: the directory flag landed in name[256], `size` was
+ * right only by coincidence of offsets, and `attributes` -- which callers
+ * tested for 0x10 to find directories -- was whatever the caller's stack
+ * held. */
 typedef struct {
-    char     name[260];
+    char     name[256];
+    uint8_t  is_dir;
+    uint8_t  reserved[3];
     uint32_t size;
-    uint32_t first_cluster;
-    uint8_t  attributes;
 } file_dirent_t;
+_Static_assert(sizeof(file_dirent_t) == 264u,
+               "file_dirent_t must match the kernel's vfs_dirent_t");
 
 int32_t file_open(const char *path, uint64_t flags);
 int32_t file_creat(const char *path);
@@ -34,6 +43,30 @@ typedef struct {
 } file_stat_t;
 
 int32_t file_stat(const char *path, file_stat_t *stat_out);
+
+/* What a file browser shows beside a name (SYSCALL_FILE_GET_INFO): times
+ * in seconds/nanoseconds since 1970-01-01 UTC, the permission bits, and a
+ * symlink's target. Unlike file_stat() it never has a filesystem look the
+ * node up as a file, which on the boot media allocates per call. */
+#define FILE_INFO_WANT_WRITABLE 0x1u   /* `want`: also test WRITABLE    */
+#define FILE_INFO_TIMES_REAL    0x1u   /* a filesystem stored the times */
+#define FILE_INFO_HAS_BTIME     0x2u   /* btime is a creation time      */
+#define FILE_INFO_SYMLINK       0x4u   /* link_target is filled         */
+#define FILE_INFO_WRITABLE      0x8u   /* directory takes new files     */
+#define FILE_INFO_HAS_MODE      0x10u  /* mode is the stored one        */
+
+typedef struct {
+    int64_t  atime_sec, mtime_sec, ctime_sec, btime_sec;
+    uint32_t atime_nsec, mtime_nsec, ctime_nsec, btime_nsec;
+    uint32_t mode;
+    uint32_t flags;         /* FILE_INFO_* */
+    char     link_target[256];
+} file_info_t;
+_Static_assert(sizeof(file_info_t) == 312u,
+               "file_info_t must match the kernel's syscall_file_info_t");
+
+/* 0, or a negative status when nothing at `path` is known. */
+int32_t file_get_info(const char *path, file_info_t *out, uint32_t want);
 int32_t file_pipe(int32_t fds[2]);
 int32_t file_dup(int32_t oldfd);
 int32_t file_dup2(int32_t oldfd, int32_t newfd);

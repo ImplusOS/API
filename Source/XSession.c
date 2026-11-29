@@ -110,6 +110,27 @@ static int server_is_listening(uint32_t display)
     return unix_socket_is_listening(path) > 0;
 }
 
+/* The pid in /tmp/.X<n>-lock ("%10d\n", written by the server that holds the
+ * display), or -1 when there is no lock (yet). */
+static int32_t lock_owner_pid(uint32_t display)
+{
+    char path[48];
+    snprintf(path, sizeof path, "/tmp/.X%u-lock", display);
+    int32_t fd = file_open(path, 0);
+    if (fd < 0) return -1;
+    char text[16];
+    int64_t n = file_read(fd, text, sizeof text - 1u);
+    (void)file_close(fd);
+    if (n <= 0) return -1;
+    text[n] = '\0';
+    int32_t pid = 0;
+    for (int64_t i = 0; i < n; ++i) {
+        if (text[i] >= '0' && text[i] <= '9') pid = pid * 10 + (text[i] - '0');
+        else if (pid != 0) break;
+    }
+    return pid > 0 ? pid : -1;
+}
+
 /* A server that was killed or crashed leaves /tmp/.X<n>-lock behind, holding
  * its pid. Xorg treats the display as taken while any process has that pid,
  * and pids are reused here within moments: the next server was often given
@@ -118,29 +139,20 @@ static int server_is_listening(uint32_t display)
  * reboot. Called only for a display nobody is listening on; the lock is kept
  * when its pid is a live X server -- one another launcher is starting on
  * this display right now (Xorg writes the pid before it links the lock into
- * place, so a lock is never seen without one). */
-static void clear_stale_lock(uint32_t display)
+ * place, so a lock is never seen without one). Returns 1 in that case (the
+ * display is taken), 0 when the display is free. */
+static int clear_stale_lock(uint32_t display)
 {
     char path[48];
-    snprintf(path, sizeof path, "/tmp/.X%u-lock", display);
-    int32_t fd = file_open(path, 0);
-    if (fd < 0) return;
-    char text[16];
-    int64_t n = file_read(fd, text, sizeof text - 1u);
-    (void)file_close(fd);
-    if (n <= 0) return;
-    text[n] = '\0';
-    int32_t pid = 0;
-    for (int64_t i = 0; i < n; ++i) {
-        if (text[i] >= '0' && text[i] <= '9') pid = pid * 10 + (text[i] - '0');
-        else if (pid != 0) break;
-    }
+    int32_t pid = lock_owner_pid(display);
+    if (pid < 0) return 0;
     process_info_t info;
     if (pid > 0 && get_process_info(pid, &info) >= 0 && info.pid == pid &&
         info.state != 0u && info.state != 3u && info.state != 5u &&
         strncmp(info.name, "Xorg", 4) == 0) {
-        return;
+        return 1;
     }
+    snprintf(path, sizeof path, "/tmp/.X%u-lock", display);
     (void)file_unlink(path);
     snprintf(path, sizeof path, "/tmp/.X11-unix/X%u", display);
     (void)file_unlink(path);
@@ -148,6 +160,7 @@ static void clear_stale_lock(uint32_t display)
     snprintf(message, sizeof message, "[xsession] removed stale lock of :%u\n",
              display);
     serial_write_string(message);
+    return 0;
 }
 
 /* 1 listening, 0 the server exited first (reaped), -1 timed out. */
@@ -157,7 +170,17 @@ static int wait_for_server(xsession_t *session)
     int result = -1;
     int32_t status = 0;
     while (get_uptime_ms() - started < XORG_READY_TIMEOUT_MS) {
-        if (server_is_listening(session->display)) {
+        /* Someone listening is not enough: it has to be our server. Two
+         * launchers started at once (two apps autostarted together, or a
+         * double-click on a desktop icon) both pick the same free display;
+         * one server wins the lock and the other exits within milliseconds
+         * -- but its launcher used to see the winner's socket first, take
+         * the display for its own, and connect both sessions to one server,
+         * where neither came up ("could not connect to the X server" from
+         * both). The lock file names the server that owns the display
+         * (Xorg links it into place atomically, before it listens). */
+        if (server_is_listening(session->display) &&
+            lock_owner_pid(session->display) == session->xorg_pid) {
             result = 1;
             break;
         }
@@ -306,10 +329,13 @@ int32_t xsession_open(xsession_t *session, const char *title,
 
     /* A display of our own. Another launcher may take the same free one at
      * the same moment; its server or ours then fails to lock it and exits
-     * before listening, and the loser moves on to the next. */
+     * before listening, wait_for_server() tells the loser so (the lock names
+     * the winner), and the loser moves on to the next. */
     for (uint32_t display = 0u; display < XSESSION_MAX_DISPLAYS; ++display) {
         if (server_is_listening(display)) continue;
-        clear_stale_lock(display);
+        /* Locked by a live server that is not listening yet: another
+         * launcher's, still starting. Spawning ours there would only lose. */
+        if (clear_stale_lock(display)) continue;
         session->display = display;
         char args[192];
         snprintf(args, sizeof args, XORG_ARGS_FMT, display);
@@ -1010,6 +1036,19 @@ static bool handle_window_requests(void)
 /* running a client                                                     */
 /* ------------------------------------------------------------------ */
 
+/* Once the program has exited with nothing on screen, the session lasts
+ * while another X client is still connected: a program it started that has
+ * not mapped a window yet. Wine is the case in point. A GUI program's child
+ * is double-forked into a session of its own (setsid), out of reach of the
+ * process checks here, so SteamSetup.exe started Steam.exe, exited before
+ * Steam.exe's first window, and the session ended under it. Wine's desktop
+ * process (explorer.exe) stays connected while any Wine program runs, which
+ * also bridges one program's exit and the next one's connection. Bounded,
+ * so that a leftover holding a connection and never showing a window does
+ * not keep the session forever. */
+#define XSESSION_OTHERS_POLL_MS    500u
+#define XSESSION_WINDOWLESS_MAX_MS (5u * 60u * 1000u)
+
 int32_t xsession_run(xsession_t *session, const char *path, const char *args)
 {
     return xsession_run_env(session, path, args, NULL);
@@ -1046,6 +1085,8 @@ int32_t xsession_run_env(xsession_t *session, const char *path, const char *args
     int32_t status = 0;
     bool client_done = false;
     uint32_t poll_interval_ms = XSESSION_FRAME_MS;
+    uint64_t windowless_since = 0u, others_checked = 0u;
+    int32_t others_logged = 0;
     for (;;) {
         if (!client_done) {
             int32_t reaped = process_waitpid(pid, &status, 0);
@@ -1054,9 +1095,29 @@ int32_t xsession_run_env(xsession_t *session, const char *path, const char *args
                 xs_log_u32("client exited; windows left: ", managed_count());
             }
         }
-        /* Done once the program is gone and nothing it (or a program it
-         * started on this display) opened is still on screen. */
-        if (client_done && managed_count() == 0u) break;
+        /* Done once the program is gone, nothing it (or a program it
+         * started on this display) opened is still on screen, and no other
+         * client is still connected (XSESSION_WINDOWLESS_MAX_MS). */
+        if (client_done && managed_count() == 0u) {
+            const uint64_t now = get_uptime_ms();
+            if (windowless_since == 0u) windowless_since = now;
+            if (now - windowless_since >= XSESSION_WINDOWLESS_MAX_MS) {
+                serial_write_string("[xsession] no window for too long; ending\n");
+                break;
+            }
+            if (others_checked == 0u || now - others_checked >= XSESSION_OTHERS_POLL_MS) {
+                others_checked = now;
+                const int32_t others = x11_count_other_clients(&g_x);
+                if (others <= 0) break;
+                if (others != others_logged) {
+                    others_logged = others;
+                    xs_log_u32("no window, but other X clients connected: ",
+                               (uint32_t)others);
+                }
+            }
+        } else {
+            windowless_since = 0u;
+        }
         if (g_x.broken) {
             serial_write_string("[xsession] lost the X server\n");
             break;

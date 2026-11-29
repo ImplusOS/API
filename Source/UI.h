@@ -39,6 +39,12 @@ typedef enum {
     UI_ICON_SEARCH, UI_ICON_TRASH, UI_ICON_EDIT, UI_ICON_CHECK,
     UI_ICON_CLOSE, UI_ICON_APPS, UI_ICON_MEMORY, UI_ICON_SETTINGS,
     UI_ICON_RESTART, UI_ICON_MENU,
+    UI_ICON_COPY, UI_ICON_CUT, UI_ICON_PASTE, UI_ICON_FOLDER_OPEN,
+    UI_ICON_NEW_FOLDER, UI_ICON_RENAME, UI_ICON_DOWNLOAD, UI_ICON_IMAGE,
+    UI_ICON_PROGRAM, UI_ICON_SORT, UI_ICON_MORE, UI_ICON_CHEVRON_RIGHT,
+    UI_ICON_CHEVRON_DOWN, UI_ICON_COMPUTER, UI_ICON_OPEN_EXTERNAL,
+    UI_ICON_ARCHIVE, UI_ICON_LINK, UI_ICON_TERMINAL, UI_ICON_INFO,
+    UI_ICON_WARNING, UI_ICON_ERROR,
     UI_ICON_COUNT
 } ui_icon_t;
 
@@ -141,6 +147,9 @@ typedef struct {
     /* Sees every key press before the focused widget; return true to
      * consume it (app-wide shortcuts). */
     bool (*on_key)(const input_keyboard_event_t *ev);
+    /* INPUT_KBD_MOD_* held right now (kept from presses and releases
+     * alike), for a pointer handler that needs Ctrl- / Shift-click. */
+    uint8_t modifiers;
 } ui_app_t;
 
 /* lifecycle */
@@ -199,3 +208,7 @@ void ui_draw_text(ui_canvas_t *c, int32_t x, int32_t y, const char *text,
 void ui_draw_icon(ui_canvas_t *c, int32_t x, int32_t y, int32_t size,
                   ui_icon_t icon, uint32_t argb);
 int32_t ui_text_width(const char *text, float px);
+/* Copy a w x h block of ARGB pixels (rows `stride` pixels apart) to (x, y),
+ * blended by each pixel's alpha. */
+void ui_draw_image(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
+                   const uint32_t *argb, int32_t stride);

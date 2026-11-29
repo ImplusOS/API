@@ -178,6 +178,27 @@ int32_t x11_next_event(x11_conn_t *c, uint8_t out[X11_EVENT_SIZE])
 /* Wait for the reply to `seq`. Copies up to `cap` bytes of it into `out` and
  * returns its full length, or -1 for an error reply / a dead connection. */
 static int32_t wait_reply(x11_conn_t *c, uint16_t seq, uint8_t *out,
+                          uint32_t cap);
+
+/* The major opcode of extension `name`, or 0 when the server lacks it. */
+static uint8_t query_extension(x11_conn_t *c, const char *name)
+{
+    uint32_t nlen = (uint32_t)strlen(name);
+    uint8_t req[8 + 16];
+    if (nlen > 16u) return 0u;
+    memset(req, 0, sizeof req);
+    req[0] = OP_QueryExtension;
+    put16(req + 4, (uint16_t)nlen);
+    memcpy(req + 8, name, nlen);
+    uint16_t seq = send_request(c, req, 8u + pad4(nlen));
+    uint8_t rep[32];
+    if (wait_reply(c, seq, rep, sizeof rep) >= 32 && rep[8] != 0u) {
+        return rep[9];
+    }
+    return 0u;
+}
+
+static int32_t wait_reply(x11_conn_t *c, uint16_t seq, uint8_t *out,
                           uint32_t cap)
 {
     uint64_t deadline = get_uptime_ms() + X11_REPLY_TIMEOUT_MS;
@@ -272,22 +293,35 @@ int32_t x11_connect(x11_conn_t *c, uint32_t display, uint32_t timeout_ms)
     c->screen_h = get16(screen + 22);
     consume_front(c, total);
 
-    /* XTEST: how input reaches the server. */
-    {
-        const char *name = "XTEST";
-        uint32_t nlen = (uint32_t)strlen(name);
-        uint8_t req[8 + 8];
-        memset(req, 0, sizeof req);
-        req[0] = OP_QueryExtension;
-        put16(req + 4, nlen);
-        memcpy(req + 8, name, nlen);
-        uint16_t seq = send_request(c, req, 8u + pad4(nlen));
-        uint8_t rep[32];
-        if (wait_reply(c, seq, rep, sizeof rep) >= 32 && rep[8] != 0u) {
-            c->xtest_opcode = rep[9];
-        }
-    }
+    /* XTEST: how input reaches the server. X-Resource: who else is
+     * connected (x11_count_other_clients). */
+    c->xtest_opcode = query_extension(c, "XTEST");
+    c->xres_opcode = query_extension(c, "X-Resource");
     return c->broken ? -1 : 0;
+}
+
+int32_t x11_count_other_clients(x11_conn_t *c)
+{
+    if (c == NULL || c->broken || c->xres_opcode == 0u) return -1;
+    uint8_t req[4];
+    req[0] = c->xres_opcode;
+    req[1] = 1u; /* X_XResQueryClients */
+    uint16_t seq = send_request(c, req, sizeof req);
+    /* 32-byte header, then {resource_base, resource_mask} per client. */
+    static uint8_t rep[32 + 8 * 1024];
+    int32_t len = wait_reply(c, seq, rep, sizeof rep);
+    if (len < 32) return -1;
+    const uint32_t total = get32(rep + 8);
+    uint32_t listed = ((uint32_t)len < sizeof rep ? (uint32_t)len : sizeof rep);
+    listed = (listed - 32u) / 8u;
+    if (listed > total) listed = total;
+    int32_t others = (int32_t)(total - listed); /* beyond the buffer */
+    for (uint32_t i = 0; i < listed; ++i) {
+        const uint32_t base = get32(rep + 32 + i * 8u);
+        /* Client 0 is the server itself (resource base 0). */
+        if (base != 0u && base != c->id_base) ++others;
+    }
+    return others;
 }
 
 void x11_disconnect(x11_conn_t *c)
