@@ -77,7 +77,7 @@ bool wifi_connect(const char *ssid, const char *psk);
 void wifi_disconnect(void);
 void wifi_get_status(wifi_status_t *out_status);
 
-/* DHCP-learned DNS server (0 if no lease yet / not using DHCP) -- see
- * Kernel/Network/network_main.c: dns_resolve() falls back to this ahead
- * of NetworkStack/DNS's hardcoded QEMU-NAT default once a lease exists. */
+/* The DNS server of the current DHCP lease, host byte order (0 if there is
+ * no lease yet). Read from the lease com.ImplusOS.dhcpclient records
+ * (NET_DHCP_LEASE_PATH in Network.h). */
 uint32_t net_get_dhcp_dns_server(void);

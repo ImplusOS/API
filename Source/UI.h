@@ -11,10 +11,11 @@
  *     ui_widget_t *text = ui_textarea(app->root);
  *     ui_run();
  *
- * One window per process: ui_create() opens it, ui_run() is the event loop
- * and exits the process when the window is closed or ui_quit() is called.
- * Everything is drawn client-side into the window's backing store with the
- * desktop theme (app->theme, see Theme.h).
+ * One main window per process: ui_create() opens it, ui_run() is the event
+ * loop and exits the process when the window is closed or ui_quit() is
+ * called. Dialogs are windows of their own on top of it (ui_dialog_open(),
+ * below). Everything is drawn client-side into the windows' backing stores
+ * with the desktop theme (app->theme, see Theme.h).
  *
  * Layout. A ROW or COL lays its children along its main axis: a child with
  * grow > 0 takes a share of the space left over (in proportion to grow), any
@@ -156,7 +157,62 @@ typedef struct {
 ui_app_t *ui_create(uint32_t width, uint32_t height, const char *title);
 _Noreturn void ui_run(void);
 void      ui_quit(void);
-void      ui_redraw(void);              /* repaint on the next iteration */
+void      ui_redraw(void);              /* repaint every window on the next
+                                           iteration                       */
+
+/* ---------------------------------------------------------------- dialogs
+ *
+ * A dialog is a window of its own that belongs to the app's window and is
+ * modal to it: the window manager centres it over the app's window, keeps
+ * it above that window, leaves it off the taskbar and, while it is open,
+ * sends that window's clicks and focus to it. Build its content under
+ * `root` as for the main window; ui_run() lays it out, paints it and
+ * routes its input.
+ *
+ *     static void on_ok(ui_widget_t *w) { ui_dialog_close(w->user); }
+ *
+ *     ui_dialog_t *d = ui_dialog_open(420, 160, "About");
+ *     ui_label(d->root, "Notes 1.0");
+ *     ui_button(d->root, "OK", UI_ICON_NONE, on_ok, d)->primary = true;
+ *
+ * Esc and the title bar's close button call on_cancel, which by default
+ * closes the dialog.
+ */
+typedef struct ui_dialog ui_dialog_t;
+
+/* toolkit-private: where the pointer and its buttons were, per window */
+typedef struct {
+    bool         btn_prev;
+    uint8_t      buttons_prev;
+    ui_widget_t *capture, *last;
+} ui_pointer_state_t;
+
+struct ui_dialog {
+    uint32_t     window;
+    uint32_t    *fb;
+    uint32_t     fb_w, fb_h;
+    ui_widget_t *root;          /* a COL with no padding                   */
+    ui_widget_t *focus;
+    /* Sees every key press before the focused widget; return true to
+     * consume it. */
+    bool (*on_key)(ui_dialog_t *d, const input_keyboard_event_t *ev);
+    /* The user dismissed it: Esc or the close button. NULL: just close. */
+    void (*on_cancel)(ui_dialog_t *d);
+    void        *user;
+
+    /* toolkit-private */
+    bool               closed;
+    bool               need_layout;
+    ui_pointer_state_t pointer;
+};
+
+/* Open a dialog with a width x height content area and `title` in its
+ * title bar. NULL when there is no app window, or too many dialogs. */
+ui_dialog_t *ui_dialog_open(uint32_t width, uint32_t height, const char *title);
+/* Take it off the screen. It stays allocated until the event loop's next
+ * turn, so a dialog may close itself from its own callbacks; do not touch
+ * it after that. */
+void ui_dialog_close(ui_dialog_t *d);
 
 /* widgets */
 ui_widget_t *ui_row(ui_widget_t *parent, int32_t pad, int32_t gap);

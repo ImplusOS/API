@@ -51,6 +51,18 @@ void window_damage(window_id_t wid, uint32_t x, uint32_t y, uint32_t w, uint32_t
  * the IPC port, so keep calling it from the same loop that polls input. */
 int32_t window_poll_resize(window_id_t wid, uint32_t *out_w, uint32_t *out_h);
 
+/* Make `wid` a dialog of `parent`, another window of this process; parent 0
+ * makes it a top-level again. The compositor centres it over the parent,
+ * keeps it above the parent, minimizes and restores it with the parent,
+ * gives it only a close button and leaves it off the taskbar.
+ *   WINDOW_PARENT_MODAL       the parent takes no input while it is shown:
+ *                             clicks on the parent and focus given to it
+ *                             go to the dialog.
+ *   WINDOW_PARENT_FIXED_SIZE  no resize edges. */
+#define WINDOW_PARENT_MODAL      0x1u
+#define WINDOW_PARENT_FIXED_SIZE 0x2u
+int32_t window_set_parent(window_id_t wid, window_id_t parent, uint32_t flags);
+
 /* true: the close button sends this process a close request (read it with
  * window_poll_close()) instead of destroying the window, and the compositor
  * never kills this process when such a window goes away. */

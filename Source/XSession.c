@@ -90,7 +90,8 @@ static int32_t    g_clients[XS_MAX_CLIENTS]; /* each leads its own session */
 static uint32_t   g_client_count;
 
 static uint32_t A_WM_PROTOCOLS, A_WM_DELETE_WINDOW, A_WM_STATE,
-                A_NET_WM_NAME, A_UTF8_STRING;
+                A_NET_WM_NAME, A_UTF8_STRING, A_NET_WM_STATE,
+                A_NET_WM_STATE_MODAL;
 
 static void xs_log_u32(const char *what, uint32_t value)
 {
@@ -388,6 +389,8 @@ int32_t xsession_open(xsession_t *session, const char *title,
     A_WM_STATE         = x11_intern_atom(&g_x, "WM_STATE", false);
     A_NET_WM_NAME      = x11_intern_atom(&g_x, "_NET_WM_NAME", false);
     A_UTF8_STRING      = x11_intern_atom(&g_x, "UTF8_STRING", false);
+    A_NET_WM_STATE     = x11_intern_atom(&g_x, "_NET_WM_STATE", false);
+    A_NET_WM_STATE_MODAL = x11_intern_atom(&g_x, "_NET_WM_STATE_MODAL", false);
     snprintf(g_display_env, sizeof g_display_env, "DISPLAY=:%u", session->display);
     session->ready = 1;
 
@@ -547,6 +550,22 @@ static bool win_supports_delete(uint32_t xid)
     return false;
 }
 
+/* _NET_WM_STATE_MODAL: a dialog that blocks the window it is for (GTK sets
+ * it on gtk_window_set_modal() dialogs, file choosers among them). */
+static bool win_is_modal(uint32_t xid)
+{
+    if (A_NET_WM_STATE == 0u || A_NET_WM_STATE_MODAL == 0u) return false;
+    uint32_t atoms[16];
+    uint32_t type = 0u;
+    uint8_t format = 0u;
+    int32_t n = x11_get_property(&g_x, xid, A_NET_WM_STATE, X11_ATOM_ATOM,
+                                 atoms, sizeof atoms, &type, &format);
+    for (int32_t i = 0; n > 0 && i < n / 4; ++i) {
+        if (atoms[i] == A_NET_WM_STATE_MODAL) return true;
+    }
+    return false;
+}
+
 static bool rects_overlap(int32_t ax, int32_t ay, uint32_t aw, uint32_t ah,
                           int32_t bx, int32_t by, uint32_t bw, uint32_t bh)
 {
@@ -683,17 +702,14 @@ static void manage(uint32_t xid)
         w->h = w->ph;
         win_configure(w);
     }
-    /* A dialog opens over the window it belongs to. */
+    /* A dialog (WM_TRANSIENT_FOR) is a window of its own that belongs to
+     * the one it was opened for: the window manager centres it over that
+     * window, keeps it above it and leaves it off the taskbar, and a modal
+     * one takes that window's clicks for as long as it is up. */
     xs_win_t *parent = transient_for != 0u ? win_by_xid(transient_for) : NULL;
-    if (parent != NULL && parent->wid != 0u) {
-        uint32_t px = 0, py = 0, pw = 0, ph = 0;
-        if (window_get_rect(parent->wid, &px, &py, &pw, &ph) == 0) {
-            int32_t nx = (int32_t)px + ((int32_t)pw - (int32_t)w->w) / 2;
-            int32_t ny = (int32_t)py + ((int32_t)ph - (int32_t)w->h) / 2;
-            if (nx < 0) nx = 0;
-            if (ny < 0) ny = 0;
-            window_set_rect(w->wid, (uint32_t)nx, (uint32_t)ny, w->w, w->h);
-        }
+    if (parent != NULL && parent != w && parent->managed && parent->wid != 0u) {
+        (void)window_set_parent(w->wid, parent->wid,
+                                win_is_modal(xid) ? WINDOW_PARENT_MODAL : 0u);
     }
     win_paint(w);
     window_show(w->wid);

@@ -61,6 +61,13 @@ static ui_app_t *g_ui;
 static bool      g_dirty = true;
 static bool      g_running = true;
 
+/* Open dialogs (ui_dialog_open), each a window of its own. */
+#define UI_MAX_DIALOGS 4
+static ui_dialog_t       *g_dialogs[UI_MAX_DIALOGS];
+static ui_pointer_state_t g_app_pointer;
+/* The focused widget of the window being painted. */
+static ui_widget_t       *g_paint_focus;
+
 /* --------------------------------------------------------------- files */
 
 static uint8_t *read_file(const char *path, uint32_t max, uint32_t *out_size)
@@ -539,7 +546,14 @@ const char *ui_get_text(const ui_widget_t *w)
 
 void ui_focus(ui_widget_t *w)
 {
-    if (g_ui) g_ui->focus = w;
+    /* The focus of whichever window the widget is in. */
+    ui_widget_t *root = w;
+    while (root && root->parent) root = root->parent;
+    ui_dialog_t *d = NULL;
+    for (uint32_t i = 0; i < UI_MAX_DIALOGS && root; ++i)
+        if (g_dialogs[i] && g_dialogs[i]->root == root) d = g_dialogs[i];
+    if (d) d->focus = w;
+    else if (g_ui) g_ui->focus = w;
     g_dirty = true;
 }
 
@@ -703,7 +717,7 @@ static void paint(ui_canvas_t *c, ui_widget_t *w)
 {
     const theme_t *t = &g_ui->theme;
     int x = w->x, y = w->y, cw = w->w, ch = w->h;
-    bool focus = g_ui->focus == w;
+    bool focus = g_paint_focus == w;
     uint32_t hover = color_alpha(t->text, w->pressed ? 14u : THEME_HOVER_PCT);
 
     switch (w->kind) {
@@ -977,27 +991,28 @@ ui_app_t *ui_create(uint32_t width, uint32_t height, const char *title)
 void ui_quit(void) { g_running = false; }
 void ui_redraw(void) { g_dirty = true; }
 
-static void route_mouse(const input_mouse_event_t *me)
+/* A pointer event for the window whose widgets hang off `root`. Callbacks
+ * run from here may close a dialog -- this one included -- or open one;
+ * a closed dialog is only freed at the loop's next turn (reap_dialogs), so
+ * its widgets and `ps` are still there when they return. */
+static void route_mouse(ui_widget_t *root, ui_widget_t **focus,
+                        ui_pointer_state_t *ps, const input_mouse_event_t *me)
 {
-    static bool btn_prev;
-    static uint8_t buttons_prev;
-    static ui_widget_t *capture, *last;
-    ui_app_t *app = g_ui;
     int mx = me->x, my = me->y;
     bool btn = (me->buttons & INPUT_MOUSE_BTN_LEFT) != 0;
-    ui_widget_t *h = hit(app->root, mx, my);
+    ui_widget_t *h = hit(root, mx, my);
 
-    clear_hover(app->root);
+    clear_hover(root);
     if (h) h->hover = true;
-    if (btn && !btn_prev && h) {
+    if (btn && !ps->btn_prev && h) {
         h->pressed = true;
-        app->focus = (h->kind == UI_TEXTBOX || h->kind == UI_TEXTAREA ||
-                      h->kind == UI_LIST) ? h : NULL;
+        *focus = (h->kind == UI_TEXTBOX || h->kind == UI_TEXTAREA ||
+                  h->kind == UI_LIST) ? h : NULL;
         if (h->kind == UI_LIST) press_list(h, my);
-    } else if (!btn && btn_prev && h && h->kind == UI_BUTTON && h->on_action) {
+    } else if (!btn && ps->btn_prev && h && h->kind == UI_BUTTON && h->on_action) {
         h->on_action(h);
     }
-    btn_prev = btn;
+    ps->btn_prev = btn;
 
     if (me->wheel != 0) {
         ui_widget_t *s = h;
@@ -1008,23 +1023,134 @@ static void route_mouse(const input_mouse_event_t *me)
     /* canvases get the pointer raw, with capture while a button is held */
     uint8_t buttons = me->buttons & (INPUT_MOUSE_BTN_LEFT | INPUT_MOUSE_BTN_RIGHT |
                                      INPUT_MOUSE_BTN_MIDDLE);
-    uint8_t down = (uint8_t)(buttons & ~buttons_prev);
-    uint8_t up = (uint8_t)(buttons_prev & ~buttons);
+    uint8_t down = (uint8_t)(buttons & ~ps->buttons_prev);
+    uint8_t up = (uint8_t)(ps->buttons_prev & ~buttons);
     ui_widget_t *under = h && h->kind == UI_CANVAS ? h : NULL;
-    if (!capture && down && under) capture = under;
-    ui_widget_t *target = capture ? capture : under;
+    if (!ps->capture && down && under) ps->capture = under;
+    ui_widget_t *target = ps->capture ? ps->capture : under;
+    ui_widget_t *last = ps->last;
     if (last && last != target && last->on_pointer) {
         ui_pointer_t left = { mx - last->x, my - last->y, buttons, 0, 0, 0, false };
         last->on_pointer(last, &left);
     }
-    last = target;
+    ps->last = target;
     if (target && target->on_pointer) {
         ui_pointer_t p = { mx - target->x, my - target->y, buttons, down, up,
                            me->wheel, target == under };
         target->on_pointer(target, &p);
     }
-    if (!buttons) capture = NULL;
-    buttons_prev = buttons;
+    if (!buttons) ps->capture = NULL;
+    ps->buttons_prev = buttons;
+}
+
+static void key_to_widget(ui_widget_t *f, const input_keyboard_event_t *ke)
+{
+    if (!f) return;
+    if (f->kind == UI_TEXTBOX || f->kind == UI_TEXTAREA) key_text(f, ke);
+    else if (f->kind == UI_LIST) key_list(f, ke);
+}
+
+static void paint_window(uint32_t window, uint32_t *fb, uint32_t fb_w, uint32_t fb_h,
+                         ui_widget_t *root, ui_widget_t *focus)
+{
+    ui_canvas_t c = { (int32_t)fb_w, (int32_t)fb_h, fb, (int32_t)fb_w, 0, 0, 0, 0,
+                      (int32_t)fb_w, (int32_t)fb_h };
+    fill(&c, 0, 0, c.w, c.h, g_ui->theme.bg);
+    g_paint_focus = focus;
+    paint(&c, root);
+    window_damage(window, 0, 0, fb_w, fb_h);
+}
+
+/* ------------------------------------------------------------- dialogs */
+
+ui_dialog_t *ui_dialog_open(uint32_t width, uint32_t height, const char *title)
+{
+    ui_app_t *app = g_ui;
+    if (!app || width == 0u || height == 0u) return NULL;
+    uint32_t slot = UI_MAX_DIALOGS;
+    for (uint32_t i = 0; i < UI_MAX_DIALOGS; ++i) {
+        if (!g_dialogs[i]) { slot = i; break; }
+    }
+    if (slot == UI_MAX_DIALOGS) return NULL;
+    ui_dialog_t *d = calloc(1, sizeof(*d));
+    if (!d) return NULL;
+    /* In the theme's background until the first paint, not black. Where it
+     * opens does not matter: the window manager centres it over its parent. */
+    d->window = window_create_ex(100, 100, width, height, app->theme.bg,
+                                 title ? title : "");
+    if (!d->window) { free(d); return NULL; }
+    (void)window_set_parent(d->window, app->window,
+                            WINDOW_PARENT_MODAL | WINDOW_PARENT_FIXED_SIZE);
+    /* The close button is a cancel, which the app may want to see. */
+    (void)window_set_close_policy(d->window, true);
+    (void)window_subscribe_keyboard(d->window);
+    (void)window_subscribe_mouse(d->window);
+    d->fb = window_get_backing_store(d->window, &d->fb_w, &d->fb_h);
+    if (!d->fb) {
+        window_destroy(d->window);
+        free(d);
+        return NULL;
+    }
+    d->root = add(NULL, UI_COL);
+    d->root->grow = 1;
+    d->need_layout = true;
+    g_dialogs[slot] = d;
+    g_dirty = true;
+    return d;
+}
+
+void ui_dialog_close(ui_dialog_t *d)
+{
+    if (!d || d->closed) return;
+    d->closed = true;
+    window_destroy(d->window);
+    d->fb = NULL;
+    g_dirty = true;
+}
+
+static ui_dialog_t *dialog_of_window(uint32_t window)
+{
+    if (window == 0u) return NULL;
+    for (uint32_t i = 0; i < UI_MAX_DIALOGS; ++i)
+        if (g_dialogs[i] && g_dialogs[i]->window == window) return g_dialogs[i];
+    return NULL;
+}
+
+static void dialog_cancel(ui_dialog_t *d)
+{
+    if (d->closed) return;
+    if (d->on_cancel) d->on_cancel(d);
+    else ui_dialog_close(d);
+}
+
+static void dialog_key(ui_dialog_t *d, const input_keyboard_event_t *ke)
+{
+    if (d->closed) return;
+    if (d->on_key && d->on_key(d, ke)) return;
+    if (ke->keycode == KEY_ESC) { dialog_cancel(d); return; }
+    key_to_widget(d->focus, ke);
+}
+
+static void free_tree(ui_widget_t *w)
+{
+    if (!w) return;
+    for (uint32_t i = 0; i < w->child_count; ++i) free_tree(w->children[i]);
+    free(w->rows);
+    free(w->buf);
+    free(w);
+}
+
+/* Free the dialogs closed since the last turn: by now no callback of
+ * theirs is running. */
+static void reap_dialogs(void)
+{
+    for (uint32_t i = 0; i < UI_MAX_DIALOGS; ++i) {
+        ui_dialog_t *d = g_dialogs[i];
+        if (!d || !d->closed) continue;
+        free_tree(d->root);
+        free(d);
+        g_dialogs[i] = NULL;
+    }
 }
 
 _Noreturn void ui_run(void)
@@ -1034,6 +1160,7 @@ _Noreturn void ui_run(void)
     bool need_layout = true;
 
     while (g_running) {
+        reap_dialogs();
         if (app->on_tick) app->on_tick();
 
         uint32_t rx, ry, rw, rh;
@@ -1045,22 +1172,49 @@ _Noreturn void ui_run(void)
             need_layout = true;
         }
 
+        for (uint32_t i = 0; i < UI_MAX_DIALOGS; ++i) {
+            ui_dialog_t *d = g_dialogs[i];
+            uint32_t nw = 0, nh = 0;
+            if (!d || d->closed || window_poll_resize(d->window, &nw, &nh) <= 0) continue;
+            uint32_t bw = 0, bh = 0;
+            uint32_t *fb = window_get_backing_store(d->window, &bw, &bh);
+            if (fb) { d->fb = fb; d->fb_w = bw; d->fb_h = bh; }
+            d->need_layout = true;
+        }
+
+        /* A dialog's close button (they are the only windows here that
+         * hand it to us). */
+        uint32_t closing = 0;
+        while (window_poll_close(&closing) > 0) {
+            ui_dialog_t *d = dialog_of_window(closing);
+            if (d) dialog_cancel(d);
+            g_dirty = true;
+        }
+
+        /* Each event goes to the window it was sent to; what is left over
+         * for a dialog that has just closed is dropped. */
         input_mouse_event_t me;
-        while (window_input_mouse_poll(&me) > 0) {
-            route_mouse(&me);
+        uint32_t from = 0;
+        while (window_input_mouse_poll_from(&me, &from) > 0) {
+            ui_dialog_t *d = dialog_of_window(from);
+            if (d) {
+                if (!d->closed) route_mouse(d->root, &d->focus, &d->pointer, &me);
+            } else if (from == 0u || from == app->window) {
+                route_mouse(app->root, &app->focus, &g_app_pointer, &me);
+            }
             g_dirty = true;
         }
 
         input_keyboard_event_t ke;
-        while (window_input_keyboard_poll(&ke) > 0) {
+        while (window_input_keyboard_poll_from(&ke, &from) > 0) {
             app->modifiers = ke.modifiers;
             if (!ke.pressed) continue;
             g_dirty = true;
+            ui_dialog_t *d = dialog_of_window(from);
+            if (d) { dialog_key(d, &ke); continue; }
+            if (from != 0u && from != app->window) continue;
             if (app->on_key && app->on_key(&ke)) continue;
-            ui_widget_t *f = app->focus;
-            if (!f) continue;
-            if (f->kind == UI_TEXTBOX || f->kind == UI_TEXTAREA) key_text(f, &ke);
-            else if (f->kind == UI_LIST) key_list(f, &ke);
+            key_to_widget(app->focus, &ke);
         }
 
         if (need_layout) {
@@ -1068,18 +1222,28 @@ _Noreturn void ui_run(void)
             need_layout = false;
             g_dirty = true;
         }
+        for (uint32_t i = 0; i < UI_MAX_DIALOGS; ++i) {
+            ui_dialog_t *d = g_dialogs[i];
+            if (!d || d->closed || !d->need_layout) continue;
+            layout(d->root, 0, 0, (int)d->fb_w, (int)d->fb_h);
+            d->need_layout = false;
+            g_dirty = true;
+        }
         if (g_dirty) {
             g_dirty = false;
-            ui_canvas_t c = { (int32_t)app->fb_w, (int32_t)app->fb_h, app->fb,
-                              (int32_t)app->fb_w, 0, 0, 0, 0,
-                              (int32_t)app->fb_w, (int32_t)app->fb_h };
-            fill(&c, 0, 0, c.w, c.h, app->theme.bg);
-            paint(&c, app->root);
-            window_damage(app->window, 0, 0, app->fb_w, app->fb_h);
+            paint_window(app->window, app->fb, app->fb_w, app->fb_h, app->root,
+                         app->focus);
+            for (uint32_t i = 0; i < UI_MAX_DIALOGS; ++i) {
+                ui_dialog_t *d = g_dialogs[i];
+                if (d && !d->closed && d->fb)
+                    paint_window(d->window, d->fb, d->fb_w, d->fb_h, d->root, d->focus);
+            }
         }
         sleep_ms(16);
     }
     /* _start has no caller to return to: leaving it jumps to address 0. */
+    for (uint32_t i = 0; i < UI_MAX_DIALOGS; ++i)
+        if (g_dialogs[i] && !g_dialogs[i]->closed) window_destroy(g_dialogs[i]->window);
     window_destroy(app->window);
     process_exit(0);
     for (;;) {}

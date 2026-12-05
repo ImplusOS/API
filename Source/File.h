@@ -49,11 +49,13 @@ int32_t file_stat(const char *path, file_stat_t *stat_out);
  * symlink's target. Unlike file_stat() it never has a filesystem look the
  * node up as a file, which on the boot media allocates per call. */
 #define FILE_INFO_WANT_WRITABLE 0x1u   /* `want`: also test WRITABLE    */
+#define FILE_INFO_WANT_LINKS    0x2u   /* `want`: also test LINKS       */
 #define FILE_INFO_TIMES_REAL    0x1u   /* a filesystem stored the times */
 #define FILE_INFO_HAS_BTIME     0x2u   /* btime is a creation time      */
 #define FILE_INFO_SYMLINK       0x4u   /* link_target is filled         */
 #define FILE_INFO_WRITABLE      0x8u   /* directory takes new files     */
 #define FILE_INFO_HAS_MODE      0x10u  /* mode is the stored one        */
+#define FILE_INFO_LINKS         0x20u  /* directory can hold symlinks   */
 
 typedef struct {
     int64_t  atime_sec, mtime_sec, ctime_sec, btime_sec;
