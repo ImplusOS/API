@@ -40,6 +40,13 @@ typedef struct {
     uint32_t width;      /* the X screen */
     uint32_t height;
     int      ready;      /* the server is up and managed */
+    /* How long the session outlives its program with no window on screen
+     * while another X client is still connected (one it started that has
+     * not shown a window yet): xsession_open() sets 5 minutes, and 0 means
+     * for as long as one is. Wine's launcher sets 0 -- a Windows program
+     * may run in the notification area with no window at all, as Steam
+     * does, and its first start can take longer than that to show one. */
+    uint32_t windowless_max_ms;
 } xsession_t;
 
 /* Bring up this launcher's X server. `title` names windows whose program
@@ -54,7 +61,8 @@ int32_t xsession_open(xsession_t *session, const char *title,
  *
  * The child gets an environment assembled here, not in the kernel, most
  * specific first (API/Source/LinuxEnv.h): this server's DISPLAY, anything
- * `extra_envp` adds (a NULL-terminated "NAME=VALUE" array), the program
+ * `extra_envp` adds (a NULL-terminated "NAME=VALUE" array), the signed-in
+ * user's HOME and XDG folders (linux_env_add_session()), the program
  * profile named after `path`'s basename, then the x11-client role profile
  * (display, Mesa and desktop-stack variables). */
 int32_t xsession_run_env(xsession_t *session, const char *path, const char *args,

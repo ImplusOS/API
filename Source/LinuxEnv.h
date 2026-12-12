@@ -45,6 +45,7 @@
  *
  *     linux_env_t env;
  *     linux_env_init(&env);
+ *     linux_env_add_session(&env);
  *     linux_env_load_for_program(&env, path);
  *     linux_env_load_profile(&env, "x11-client");
  *     process_spawn_with_env(path, args, linux_env_entries(&env));
@@ -83,6 +84,15 @@ void linux_env_add_entries(linux_env_t *env, const char *const *entries);
 /* The entries as the NULL-terminated array SYSCALL_PROCESS_SPAWN_ELF_ENV
  * expects. */
 const char *const *linux_env_entries(const linux_env_t *env);
+
+/* The signed-in user (Session.h): HOME, USER, LOGNAME and the XDG base
+ * directories inside HOME (XDG_CONFIG_HOME = $HOME/.config, XDG_CACHE_HOME,
+ * XDG_DATA_HOME = $HOME/.local/share, XDG_STATE_HOME). Like any other
+ * source, a name already in the set keeps its value, so a launcher that
+ * must keep a program elsewhere adds its own entries first. Nothing is
+ * added before anyone has signed in; the kernel's generic defaults (HOME
+ * in /tmp) then apply. Returns the number of entries added. */
+int32_t linux_env_add_session(linux_env_t *env);
 
 /* Read one environment file (format above). Returns the number of entries
  * it added, or a negative value when the file could not be read. */

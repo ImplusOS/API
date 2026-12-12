@@ -4,6 +4,7 @@
 
 #include "LinuxEnv.h"
 #include "File.h"
+#include "Session.h"
 #include "SystemInfo.h"
 
 /*
@@ -247,6 +248,41 @@ static int32_t linux_env_load_file_depth(linux_env_t *env, const char *path,
     }
     (void)file_close(fd);
     return linux_env_parse(env, buffer, size, depth);
+}
+
+/* "NAME=" + `a` + `b` into the text store and the set. */
+static int32_t linux_env_add_joined(linux_env_t *env, const char *name,
+                                    const char *a, const char *b)
+{
+    char line[LINUX_ENV_PATH_MAX + 64u];
+    uint32_t nl = (uint32_t)strlen(name);
+    uint32_t al = (uint32_t)strlen(a);
+    uint32_t bl = (b != NULL) ? (uint32_t)strlen(b) : 0u;
+    if (nl + 1u + al + bl + 1u > sizeof line) {
+        return 0;
+    }
+    memcpy(line, name, nl);
+    line[nl] = '=';
+    memcpy(line + nl + 1u, a, al);
+    if (bl != 0u) memcpy(line + nl + 1u + al, b, bl);
+    return linux_env_add_line(env, line, nl + 1u + al + bl);
+}
+
+int32_t linux_env_add_session(linux_env_t *env)
+{
+    session_t s;
+    if (env == NULL || !session_get(&s)) {
+        return 0;
+    }
+    int32_t added = 0;
+    added += linux_env_add_joined(env, "HOME", s.home, NULL);
+    added += linux_env_add_joined(env, "USER", s.user, NULL);
+    added += linux_env_add_joined(env, "LOGNAME", s.user, NULL);
+    added += linux_env_add_joined(env, "XDG_CONFIG_HOME", s.home, "/.config");
+    added += linux_env_add_joined(env, "XDG_CACHE_HOME", s.home, "/.cache");
+    added += linux_env_add_joined(env, "XDG_DATA_HOME", s.home, "/.local/share");
+    added += linux_env_add_joined(env, "XDG_STATE_HOME", s.home, "/.local/state");
+    return added;
 }
 
 int32_t linux_env_load_file(linux_env_t *env, const char *path)

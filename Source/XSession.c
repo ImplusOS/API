@@ -48,6 +48,8 @@
  * refresh rate -- but it is also the interval at which input reaches the
  * server, so it starts at the scheduler-tick floor and only backs off while
  * nothing at all happens. */
+/* xsession_t.windowless_max_ms unless the launcher sets it. */
+#define XSESSION_WINDOWLESS_MAX_MS (5u * 60u * 1000u)
 #define XSESSION_FRAME_MS 1u
 #define XSESSION_ACTIVE_BACKOFF_MAX_MS 8u
 
@@ -306,6 +308,7 @@ int32_t xsession_open(xsession_t *session, const char *title,
     }
     memset(session, 0, sizeof(*session));
     session->xorg_pid = -1;
+    session->windowless_max_ms = XSESSION_WINDOWLESS_MAX_MS;
     memset(g_wins, 0, sizeof g_wins);
     g_focus_xid = 0u;
     g_buttons = 0u;
@@ -1059,11 +1062,11 @@ static bool handle_window_requests(void)
  * process checks here, so SteamSetup.exe started Steam.exe, exited before
  * Steam.exe's first window, and the session ended under it. Wine's desktop
  * process (explorer.exe) stays connected while any Wine program runs, which
- * also bridges one program's exit and the next one's connection. Bounded,
- * so that a leftover holding a connection and never showing a window does
- * not keep the session forever. */
+ * also bridges one program's exit and the next one's connection. Bounded
+ * (xsession_t.windowless_max_ms), so that a leftover holding a connection
+ * and never showing a window does not keep the session forever -- except
+ * where the launcher knows better (Wine's). */
 #define XSESSION_OTHERS_POLL_MS    500u
-#define XSESSION_WINDOWLESS_MAX_MS (5u * 60u * 1000u)
 
 int32_t xsession_run(xsession_t *session, const char *path, const char *args)
 {
@@ -1079,12 +1082,13 @@ int32_t xsession_run_env(xsession_t *session, const char *path, const char *args
 
     /* Most specific first, since linux_env_add() keeps the first value it
      * is given for a name: this server's display, the caller's entries, the
-     * program's own profile, then the x11-client role profile (which carries
-     * the fallback DISPLAY). */
+     * signed-in user's HOME and XDG folders, the program's own profile, then
+     * the x11-client role profile (which carries the fallback DISPLAY). */
     linux_env_t env;
     linux_env_init(&env);
     (void)linux_env_add(&env, g_display_env);
     linux_env_add_entries(&env, extra_envp);
+    (void)linux_env_add_session(&env);
     (void)linux_env_load_for_program(&env, path);
     (void)linux_env_load_profile(&env, "x11-client");
 
@@ -1117,7 +1121,8 @@ int32_t xsession_run_env(xsession_t *session, const char *path, const char *args
         if (client_done && managed_count() == 0u) {
             const uint64_t now = get_uptime_ms();
             if (windowless_since == 0u) windowless_since = now;
-            if (now - windowless_since >= XSESSION_WINDOWLESS_MAX_MS) {
+            if (session->windowless_max_ms != 0u &&
+                now - windowless_since >= session->windowless_max_ms) {
                 serial_write_string("[xsession] no window for too long; ending\n");
                 break;
             }
