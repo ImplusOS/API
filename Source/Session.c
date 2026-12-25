@@ -5,9 +5,6 @@
 #include "Session.h"
 #include "File.h"
 
-/* See Session.h. */
-
-/* One line of a small /run file, trailing whitespace dropped. */
 static bool session_read_value(const char *path, char *out, uint32_t cap)
 {
     out[0] = '\0';
@@ -58,7 +55,7 @@ bool session_get(session_t *out)
         }
         uid = uid * 10u + (uint32_t)(uid_text[i] - '0');
     }
-    /* A session always has a uid; 1000 is the first account's. */
+
     out->uid = digits ? uid : 1000u;
     out->gid = out->uid;
     return true;
@@ -85,8 +82,7 @@ bool session_make_dirs(const char *path)
     while (len > 1u && buf[len - 1u] == '/') {
         buf[--len] = '\0';
     }
-    /* Each prefix in turn: an existing directory is fine, an existing file
-     * is not. */
+
     for (size_t i = 1u; i <= len; ++i) {
         if (buf[i] != '/' && buf[i] != '\0') {
             continue;
@@ -150,7 +146,7 @@ bool session_dir_takes_links(const char *dir)
 
 const char *const *session_tmp_env(void)
 {
-    /* Without a session the account name is the image's first one. */
+
     static const char *const tmp_env_nobody[] = {
         "HOME=/tmp",
         "USER=implus",
@@ -161,7 +157,7 @@ const char *const *session_tmp_env(void)
         "XDG_STATE_HOME=/tmp/.local/state",
         NULL,
     };
-    /* With one, USER/LOGNAME still come from it (linux_env_add_session()). */
+
     static const char *const tmp_env_user[] = {
         "HOME=/tmp",
         "XDG_CACHE_HOME=/tmp/.cache",

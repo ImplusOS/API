@@ -9,14 +9,10 @@ void process_yield(void);
 int32_t process_get_current_pid(void);
 int32_t process_spawn(const char *path);
 int32_t process_spawn_with_arg(const char *path, const char *argument);
-/* Spawn with a caller-supplied environment: `envp` is a NULL-terminated array
- * of "NAME=VALUE" pointers (build one with API/Source/LinuxEnv.c), or NULL
- * for the kernel's generic defaults alone. Application-specific environment
- * belongs to the launcher, never to the kernel. */
+
 int32_t process_spawn_with_env(const char *path, const char *argument,
                                const char *const *envp);
-/* The uid/gid Linux programs this process spawns from now on will run as.
- * (uint32_t)-1 leaves a value unchanged. */
+
 int32_t process_set_credentials(uint32_t uid, uint32_t gid);
 int32_t process_get_launch_argument(char *buffer, uint32_t capacity);
 int32_t process_waitpid(int32_t pid, int32_t *status_out, int32_t options);
@@ -28,7 +24,6 @@ void system_reboot(void);
 void sleep_ms(uint64_t milliseconds);
 uint64_t get_uptime_ms(void);
 
-/* reserved[0] carries the scheduling priority (PROCESS_PRIORITY_*). */
 typedef struct {
     int32_t pid;
     int32_t parent_pid;
@@ -62,23 +57,21 @@ typedef struct {
     uint64_t display_bytes;
     uint64_t memory_usage;
     uint64_t page_fault_count;
-    /* Thread group: the process this task is a thread of, or its own pid.
-     * Add a thread's numbers to that process to get per-process figures. */
+
     int32_t  owner_pid;
     uint8_t  is_thread;
-    uint8_t  priority;           /* PROCESS_PRIORITY_*                     */
-    uint8_t  abi_mode;           /* PROCESS_ABI_* below                    */
+    uint8_t  priority;
+    uint8_t  abi_mode;
     uint8_t  reserved2;
-    uint64_t disk_read_bytes;    /* bytes its requests read from disks     */
+    uint64_t disk_read_bytes;
     uint64_t disk_write_bytes;
-    uint64_t gpu_3d_ns;          /* GPU 3D-engine time its work occupied   */
-    uint64_t gpu_copy_ns;        /* time its presents kept scanout busy    */
+    uint64_t gpu_3d_ns;
+    uint64_t gpu_copy_ns;
 } process_perf_info_t;
 
-/* process_perf_info_t.abi_mode (the kernel's PROCESS_ABI_*) */
 #ifndef PROCESS_ABI_IMPLUS
 #define PROCESS_ABI_IMPLUS      0u
-#define PROCESS_ABI_LINUX       1u   /* x86_64 Linux                       */
+#define PROCESS_ABI_LINUX       1u
 #define PROCESS_ABI_LINUX_I386  2u
 #define PROCESS_ABI_LINUX_ARM64 3u
 #endif
@@ -96,14 +89,9 @@ int32_t get_process_perf_info(int32_t pid, process_perf_info_t *info_out);
 int32_t get_boot_profile_count(void);
 int32_t get_boot_profile_entry(int32_t index, boot_profile_entry_t *entry_out);
 int32_t process_kill(int32_t pid);
-/* Send `signum` (Linux numbering: 15 = SIGTERM) to `pid`. process_kill() is
- * this with SIGKILL. A negative `pid` names a session (or process group):
- * -N reaches every process whose session or group is N, i.e. everything a
- * spawned program N started without leaving its session. signum 0 only
- * asks whether any such process is left (0: yes). */
+
 int32_t process_send_signal(int32_t pid, int32_t signum);
-/* Priority is a timeslice multiplier: 0 = 1x, 1 = 1.5x (the default every
- * process starts with), 2 = 2x, 3 = 3x. */
+
 #define PROCESS_PRIORITY_LOW     0u
 #define PROCESS_PRIORITY_NORMAL  1u
 #define PROCESS_PRIORITY_HIGH    2u

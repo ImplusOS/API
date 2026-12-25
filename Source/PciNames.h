@@ -3,17 +3,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/*
- * Human-readable names for PCI vendor and device IDs.
- *
- * The kernel reports hardware by identity only (vendor/device ID, class);
- * turning an ID into a name is a lookup table, and tables of particular
- * hardware belong here rather than in the kernel. The os_get_device_info()
- * and os_get_graphics_info() wrappers (Userland/Source/Syscalls.c) fill the
- * name fields from it, so a program sees the names it always saw. Extend the
- * tables freely: an ID not listed reads back as the fallback string.
- */
-
 typedef struct {
     uint16_t vendor_id;
     const char *vendor_name;
@@ -47,7 +36,7 @@ static const pci_device_name_t g_pci_device_names[] = {
     {0x1AF4, 0x1002, "VirtIO Console"},
     {0x1AF4, 0x1004, "VirtIO SCSI Device"},
     {0x1AF4, 0x1009, "VirtIO SCSI Device (transitional)"},
-    /* Display adapters, so the task manager's GPU page has a name to show. */
+
     {0x1AF4, 0x1050, "VirtIO GPU"},
     {0x1234, 0x1111, "QEMU Standard VGA"},
     {0x1B36, 0x0100, "QXL Paravirtual Graphics"},

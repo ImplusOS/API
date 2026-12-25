@@ -1,5 +1,3 @@
-/* UI -- widget toolkit for ImplusOS applications. See UI.h. */
-
 #include "UI.h"
 
 #include "File.h"
@@ -7,16 +5,12 @@
 #include "Serial.h"
 #include "Window.h"
 
-/* The kernel sends the real arrows as KEY_UP 0xE048 and so on; the keypad
- * scan codes 0x47..0x53 only look like them. */
 #include "../../../Kernel/Source/include/kernel/keycodes.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* ------------------------------------------------------------ stb libs */
 
 static void *ui_realloc(void *p, size_t old_size, size_t new_size)
 {
@@ -61,14 +55,11 @@ static ui_app_t *g_ui;
 static bool      g_dirty = true;
 static bool      g_running = true;
 
-/* Open dialogs (ui_dialog_open), each a window of its own. */
 #define UI_MAX_DIALOGS 4
 static ui_dialog_t       *g_dialogs[UI_MAX_DIALOGS];
 static ui_pointer_state_t g_app_pointer;
-/* The focused widget of the window being painted. */
-static ui_widget_t       *g_paint_focus;
 
-/* --------------------------------------------------------------- files */
+static ui_widget_t       *g_paint_focus;
 
 static uint8_t *read_file(const char *path, uint32_t max, uint32_t *out_size)
 {
@@ -91,8 +82,6 @@ static uint8_t *read_file(const char *path, uint32_t max, uint32_t *out_size)
     return buf;
 }
 
-/* ---------------------------------------------------------------- font */
-
 static stbtt_fontinfo g_font;
 static bool           g_font_ok;
 
@@ -111,11 +100,6 @@ static void font_init(void)
         else free(buf);
     }
 }
-
-/* -------------------------------------------------------------- raster */
-
-/* All drawing goes through a ui_canvas_t in absolute surface coordinates
- * (ox/oy are applied by the public ui_draw_* wrappers). */
 
 static inline uint32_t blend(uint32_t s, uint32_t d)
 {
@@ -167,7 +151,6 @@ static void round_rect(ui_canvas_t *c, int x, int y, int w, int h, int r, uint32
         }
 }
 
-/* A rounded box with a `t`-pixel outline. */
 static void boxed(ui_canvas_t *c, int x, int y, int w, int h, int r,
                   uint32_t bg, uint32_t outline, int t)
 {
@@ -198,8 +181,6 @@ static void line(ui_canvas_t *c, int x0, int y0, int x1, int y1, int th, uint32_
     }
 }
 
-/* ---------------------------------------------------------------- text */
-
 static int next_cp(const unsigned char **pp)
 {
     const unsigned char *p = *pp;
@@ -214,16 +195,13 @@ static int next_cp(const unsigned char **pp)
     return cp;
 }
 
-/* Width of the first `n` bytes of `s` (n < 0: all of it). */
 static int text_w_n(const char *s, int n, float px)
 {
     if (!g_font_ok || !s) return 0;
     float sc = stbtt_ScaleForPixelHeight(&g_font, px);
     const unsigned char *p = (const unsigned char *)s;
     const unsigned char *end = n < 0 ? NULL : p + n;
-    /* Advances add up in fractions of a pixel, as text() places glyphs:
-     * truncating each one made a 12 px space 1 px wide and squeezed every
-     * line by up to a pixel a character. */
+
     float w = 0.0f;
     int prev = 0;
     while (*p && (!end || p < end)) {
@@ -255,7 +233,6 @@ static void glyph(ui_canvas_t *c, int x, int y, int cp, float sc, uint32_t col)
     free(bm);
 }
 
-/* Text with its visual top at `top`, stopped at clip_w px (0 = no clip). */
 static void text(ui_canvas_t *c, int x, int top, const char *s, float px,
                  uint32_t col, int clip_w)
 {
@@ -278,16 +255,12 @@ static void text(ui_canvas_t *c, int x, int top, const char *s, float px,
     }
 }
 
-/* Text vertically centred in a box of height h. */
 static void text_mid(ui_canvas_t *c, int x, int y, int h, const char *s,
                      float px, uint32_t col, int clip_w)
 {
     text(c, x, y + (h - (int)px - 3) / 2, s, px, col, clip_w);
 }
 
-/* --------------------------------------------------------------- icons */
-
-/* White RGBA PNGs shipped with the window manager, tinted at blit time. */
 #define ICON_DIR "/Userland/com.ImplusOS.windowmanager/Resource/Icons/md/"
 
 static const char *const k_icon_file[UI_ICON_COUNT] = {
@@ -361,8 +334,6 @@ static void icon(ui_canvas_t *c, int x, int y, int sz, ui_icon_t k, uint32_t col
     }
 }
 
-/* -------------------------------------------------------------- canvas */
-
 void ui_draw_fill(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t col)
 {
     if (c && w > 0 && h > 0) fill(c, c->ox + x, c->oy + y, w, h, col);
@@ -410,8 +381,6 @@ void ui_draw_image(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
         }
     }
 }
-
-/* ----------------------------------------------------------------- tree */
 
 static ui_widget_t *add(ui_widget_t *parent, ui_kind_t kind)
 {
@@ -529,7 +498,7 @@ void ui_set_text(ui_widget_t *w, const char *t)
         set_buf(w, t);
         w->caret = w->kind == UI_TEXTBOX ? w->len : 0u;
         w->top_line = 0;
-        w->painted_caret = UINT32_MAX;     /* view follows the caret again */
+        w->painted_caret = UINT32_MAX;
     } else {
         strncpy(w->text, t ? t : "", sizeof(w->text) - 1);
         w->text[sizeof(w->text) - 1] = '\0';
@@ -546,7 +515,7 @@ const char *ui_get_text(const ui_widget_t *w)
 
 void ui_focus(ui_widget_t *w)
 {
-    /* The focus of whichever window the widget is in. */
+
     ui_widget_t *root = w;
     while (root && root->parent) root = root->parent;
     ui_dialog_t *d = NULL;
@@ -582,16 +551,12 @@ void ui_list_add(ui_widget_t *l, ui_icon_t ic, const char *t, const char *sub)
     g_dirty = true;
 }
 
-/* -------------------------------------------------------------- layout */
-
-#define ROW_H    48     /* list row; shared by paint and hit test */
-#define CTRL_H   36     /* button, textbox                        */
+#define ROW_H    48
+#define CTRL_H   36
 #define LIST_PAD 4
 
 static float label_px(const ui_widget_t *w) { return w->font > 0 ? w->font : THEME_FONT_BODY; }
 
-/* Natural size of a leaf along one axis. Containers, lists, textareas and
- * canvases have none: they ask for space with grow or min_w / min_h. */
 static int natural(const ui_widget_t *w, bool horizontal)
 {
     switch (w->kind) {
@@ -624,8 +589,7 @@ static void layout(ui_widget_t *w, int x, int y, int cw, int ch)
         if (c->grow) grow_sum += (int)c->grow;
         else fixed += natural(c, horiz) > min ? natural(c, horiz) : min;
     }
-    /* Fixed children that do not fit shrink proportionally rather than run
-     * past the end and push the last one out of the window. */
+
     int num = 1, den = 1;
     if (fixed > avail && fixed > 0) { num = avail > 0 ? avail : 0; den = fixed; }
     int spare = avail - fixed * num / den;
@@ -649,8 +613,6 @@ static void layout(ui_widget_t *w, int x, int y, int cw, int ch)
         cur += m + w->gap;
     }
 }
-
-/* --------------------------------------------------------------- paint */
 
 static int list_visible(const ui_widget_t *w)
 {
@@ -676,15 +638,13 @@ static void paint_textarea(ui_canvas_t *c, const theme_t *t, ui_widget_t *w, boo
     if (vis < 1) vis = 1;
     w->vis_lines = (uint32_t)vis;
 
-    /* caret line/column and line count */
     uint32_t cl = 0, line_start = 0, lines = 1;
     for (uint32_t i = 0; i < w->len; ++i) {
         if (w->buf[i] != '\n') continue;
         if (i < w->caret) { cl++; line_start = i + 1; }
         lines++;
     }
-    /* The view follows the caret when the caret has moved; otherwise it
-     * stays where the wheel put it. */
+
     if (w->caret != w->painted_caret) {
         w->painted_caret = w->caret;
         if (cl < w->top_line) w->top_line = cl;
@@ -749,7 +709,7 @@ static void paint(ui_canvas_t *c, ui_widget_t *w)
             icon(c, x + (cw - 20) / 2, y + (ch - 20) / 2, 20, w->icon, fg);
             break;
         }
-        /* icon + label, centred as a group */
+
         int content = text_w_n(w->text, -1, THEME_FONT_BODY) + (w->icon ? 24 : 0);
         int tx = x + (cw - content) / 2;
         if (tx < x + 12) tx = x + 12;
@@ -820,8 +780,6 @@ static void paint(ui_canvas_t *c, ui_widget_t *w)
     }
 }
 
-/* -------------------------------------------------------------- events */
-
 static ui_widget_t *hit(ui_widget_t *w, int x, int y)
 {
     if (x < w->x || x >= w->x + w->w || y < w->y || y >= w->y + w->h) return NULL;
@@ -880,7 +838,6 @@ static uint32_t line_end(const ui_widget_t *w, uint32_t i)
     return i;
 }
 
-/* Move the caret `lines` up (< 0) or down, keeping its column. */
 static void caret_lines(ui_widget_t *w, int lines)
 {
     uint32_t col = w->caret - line_start(w, w->caret);
@@ -888,7 +845,7 @@ static void caret_lines(ui_widget_t *w, int lines)
     for (; lines < 0; ++lines) {
         uint32_t s = line_start(w, pos);
         if (s == 0) break;
-        pos = s - 1;                /* the newline ending the line above */
+        pos = s - 1;
     }
     for (; lines > 0; --lines) {
         uint32_t e = line_end(w, pos);
@@ -939,7 +896,7 @@ static void key_list(ui_widget_t *f, const input_keyboard_event_t *ev)
     if (sel < 0) sel = 0;
     if (sel > n - 1) sel = n - 1;
     f->sel = sel;
-    /* bring the selection into view */
+
     if (sel < (int)f->scroll) f->scroll = (uint32_t)sel;
     else if (sel >= (int)f->scroll + page) f->scroll = (uint32_t)(sel - page + 1);
 }
@@ -951,7 +908,7 @@ static void scroll_by(ui_widget_t *w, int delta)
         w->scroll = next < 0 ? 0u : (uint32_t)next;
         list_clamp(w);
     } else {
-        int next = (int)w->top_line + delta;   /* clamped by the painter */
+        int next = (int)w->top_line + delta;
         w->top_line = next < 0 ? 0u : (uint32_t)next;
     }
 }
@@ -967,8 +924,6 @@ static void press_list(ui_widget_t *h, int my)
     h->click_row = idx;
     if ((dbl || h->single_click) && h->on_action) h->on_action(h);
 }
-
-/* ------------------------------------------------------------ lifecycle */
 
 ui_app_t *ui_create(uint32_t width, uint32_t height, const char *title)
 {
@@ -991,10 +946,6 @@ ui_app_t *ui_create(uint32_t width, uint32_t height, const char *title)
 void ui_quit(void) { g_running = false; }
 void ui_redraw(void) { g_dirty = true; }
 
-/* A pointer event for the window whose widgets hang off `root`. Callbacks
- * run from here may close a dialog -- this one included -- or open one;
- * a closed dialog is only freed at the loop's next turn (reap_dialogs), so
- * its widgets and `ps` are still there when they return. */
 static void route_mouse(ui_widget_t *root, ui_widget_t **focus,
                         ui_pointer_state_t *ps, const input_mouse_event_t *me)
 {
@@ -1020,7 +971,6 @@ static void route_mouse(ui_widget_t *root, ui_widget_t **focus,
         if (s) scroll_by(s, me->wheel > 0 ? -3 : 3);
     }
 
-    /* canvases get the pointer raw, with capture while a button is held */
     uint8_t buttons = me->buttons & (INPUT_MOUSE_BTN_LEFT | INPUT_MOUSE_BTN_RIGHT |
                                      INPUT_MOUSE_BTN_MIDDLE);
     uint8_t down = (uint8_t)(buttons & ~ps->buttons_prev);
@@ -1061,8 +1011,6 @@ static void paint_window(uint32_t window, uint32_t *fb, uint32_t fb_w, uint32_t 
     window_damage(window, 0, 0, fb_w, fb_h);
 }
 
-/* ------------------------------------------------------------- dialogs */
-
 ui_dialog_t *ui_dialog_open(uint32_t width, uint32_t height, const char *title)
 {
     ui_app_t *app = g_ui;
@@ -1074,14 +1022,13 @@ ui_dialog_t *ui_dialog_open(uint32_t width, uint32_t height, const char *title)
     if (slot == UI_MAX_DIALOGS) return NULL;
     ui_dialog_t *d = calloc(1, sizeof(*d));
     if (!d) return NULL;
-    /* In the theme's background until the first paint, not black. Where it
-     * opens does not matter: the window manager centres it over its parent. */
+
     d->window = window_create_ex(100, 100, width, height, app->theme.bg,
                                  title ? title : "");
     if (!d->window) { free(d); return NULL; }
     (void)window_set_parent(d->window, app->window,
                             WINDOW_PARENT_MODAL | WINDOW_PARENT_FIXED_SIZE);
-    /* The close button is a cancel, which the app may want to see. */
+
     (void)window_set_close_policy(d->window, true);
     (void)window_subscribe_keyboard(d->window);
     (void)window_subscribe_mouse(d->window);
@@ -1140,8 +1087,6 @@ static void free_tree(ui_widget_t *w)
     free(w);
 }
 
-/* Free the dialogs closed since the last turn: by now no callback of
- * theirs is running. */
 static void reap_dialogs(void)
 {
     for (uint32_t i = 0; i < UI_MAX_DIALOGS; ++i) {
@@ -1182,8 +1127,6 @@ _Noreturn void ui_run(void)
             d->need_layout = true;
         }
 
-        /* A dialog's close button (they are the only windows here that
-         * hand it to us). */
         uint32_t closing = 0;
         while (window_poll_close(&closing) > 0) {
             ui_dialog_t *d = dialog_of_window(closing);
@@ -1191,8 +1134,6 @@ _Noreturn void ui_run(void)
             g_dirty = true;
         }
 
-        /* Each event goes to the window it was sent to; what is left over
-         * for a dialog that has just closed is dropped. */
         input_mouse_event_t me;
         uint32_t from = 0;
         while (window_input_mouse_poll_from(&me, &from) > 0) {
@@ -1241,7 +1182,7 @@ _Noreturn void ui_run(void)
         }
         sleep_ms(16);
     }
-    /* _start has no caller to return to: leaving it jumps to address 0. */
+
     for (uint32_t i = 0; i < UI_MAX_DIALOGS; ++i)
         if (g_dialogs[i] && !g_dialogs[i]->closed) window_destroy(g_dialogs[i]->window);
     window_destroy(app->window);

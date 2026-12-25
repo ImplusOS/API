@@ -7,21 +7,12 @@
 #include "Session.h"
 #include "SystemInfo.h"
 
-/*
- * See LinuxEnv.h. This file is a reader for environment files and nothing
- * else: the variables themselves, and the reasons each one exists, live in
- * the .env files the build stages into LINUX_ENV_DIR.
- */
-
-/* Largest environment file read, and how deep @include may nest. */
 #define LINUX_ENV_FILE_MAX   16384u
 #define LINUX_ENV_INCLUDE_MAX 4u
-/* How deep [if] blocks may nest within one file. */
+
 #define LINUX_ENV_IF_MAX     8u
 #define LINUX_ENV_PATH_MAX   256u
 
-/* Length of the "NAME" part of a "NAME=VALUE" entry, or (uint32_t)-1 when
- * there is no '=' (or nothing before it) and so no key to speak of. */
 static uint32_t linux_env_key_length(const char *entry)
 {
     uint32_t i = 0;
@@ -80,15 +71,6 @@ const char *const *linux_env_entries(const linux_env_t *env)
     return (env != NULL) ? env->entries : NULL;
 }
 
-/* ------------------------------------------------------------------ */
-/* conditions                                                           */
-/* ------------------------------------------------------------------ */
-
-/* A ready VirtIO render node means Mesa can run the virgl Gallium driver
- * instead of llvmpipe. The kernel reports this through the graphics-info
- * syscall because scanout and rendering are independent roles: a plain
- * framebuffer can still own the panel while VirtIO serves
- * /dev/dri/renderD128. Asked once per linux_env_t. */
 static int32_t linux_env_accel3d(linux_env_t *env)
 {
     if (env->accel3d < 0) {
@@ -101,8 +83,6 @@ static int32_t linux_env_accel3d(linux_env_t *env)
     return env->accel3d;
 }
 
-/* Value of the condition named by [name, name+len). An unknown condition is
- * false, so a block guarded by it is skipped rather than half-applied. */
 static int32_t linux_env_condition(linux_env_t *env, const char *name, uint32_t len)
 {
     if (len == 7u && memcmp(name, "accel3d", 7u) == 0) {
@@ -110,10 +90,6 @@ static int32_t linux_env_condition(linux_env_t *env, const char *name, uint32_t 
     }
     return 0;
 }
-
-/* ------------------------------------------------------------------ */
-/* parsing                                                              */
-/* ------------------------------------------------------------------ */
 
 static int32_t linux_env_load_file_depth(linux_env_t *env, const char *path,
                                          uint32_t depth);
@@ -130,7 +106,7 @@ static int32_t linux_env_load_profile_depth(linux_env_t *env, const char *name,
     if (name_len == 0u || plen + name_len + slen >= sizeof path) {
         return -1;
     }
-    /* A profile name is a file name, never a path. */
+
     for (uint32_t i = 0; i < name_len; ++i) {
         if (name[i] == '/') {
             return -1;
@@ -142,7 +118,6 @@ static int32_t linux_env_load_profile_depth(linux_env_t *env, const char *name,
     return linux_env_load_file_depth(env, path, depth);
 }
 
-/* Copy one "NAME=VALUE" line into the text store and add it. */
 static int32_t linux_env_add_line(linux_env_t *env, const char *line, uint32_t len)
 {
     if (env->text_used + len + 1u > LINUX_ENV_TEXT_MAX) {
@@ -152,7 +127,7 @@ static int32_t linux_env_add_line(linux_env_t *env, const char *line, uint32_t l
     memcpy(copy, line, len);
     copy[len] = '\0';
     if (!linux_env_add(env, copy)) {
-        return 0;     /* duplicate or full: the copy's space is reused */
+        return 0;
     }
     env->text_used += len + 1u;
     return 1;
@@ -166,8 +141,7 @@ static int32_t linux_env_is_space(char c)
 static int32_t linux_env_parse(linux_env_t *env, const char *text, uint32_t size,
                                uint32_t depth)
 {
-    /* active[i]: whether the lines of the i-th open [if] block are kept;
-     * a block inside a skipped block is skipped whatever its condition. */
+
     int32_t active[LINUX_ENV_IF_MAX + 1u];
     uint32_t level = 0u;
     int32_t added = 0;
@@ -180,7 +154,7 @@ static int32_t linux_env_parse(linux_env_t *env, const char *text, uint32_t size
             ++pos;
         }
         uint32_t end = pos;
-        ++pos;                                     /* past the '\n' */
+        ++pos;
 
         while (start < end && linux_env_is_space(text[start])) ++start;
         while (end > start && linux_env_is_space(text[end - 1u])) --end;
@@ -250,7 +224,6 @@ static int32_t linux_env_load_file_depth(linux_env_t *env, const char *path,
     return linux_env_parse(env, buffer, size, depth);
 }
 
-/* "NAME=" + `a` + `b` into the text store and the set. */
 static int32_t linux_env_add_joined(linux_env_t *env, const char *name,
                                     const char *a, const char *b)
 {

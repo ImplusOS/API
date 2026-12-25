@@ -10,9 +10,6 @@ extern uint64_t syscall1(uint64_t, uint64_t);
 extern uint64_t syscall2(uint64_t, uint64_t, uint64_t);
 extern uint64_t syscall3(uint64_t, uint64_t, uint64_t, uint64_t);
 
-/* Native AF_UNIX (Kernel/Source/Core/syscall/Syscall_Main.h). recv never
- * blocks: -11 when nothing is queued, 0 at end of stream. send takes at
- * most 64 KiB per call and returns -11 while the peer's ring is full. */
 #define SYS_UNIX_SOCKET  220
 #define SYS_UNIX_CONNECT 224
 #define SYS_UNIX_SEND    225
@@ -22,7 +19,6 @@ extern uint64_t syscall3(uint64_t, uint64_t, uint64_t, uint64_t);
 #define X11_EAGAIN (-11)
 #define X11_REPLY_TIMEOUT_MS 5000u
 
-/* Core request opcodes. */
 #define OP_ChangeWindowAttributes 2
 #define OP_GetWindowAttributes    3
 #define OP_MapWindow              8
@@ -68,8 +64,7 @@ static int32_t raw_send_all(x11_conn_t *c, const uint8_t *data, uint32_t len)
             continue;
         }
         if (n == X11_EAGAIN || n == 0) {
-            /* The server is busy; let it drain its end. Its replies to us
-             * may be what fills the pipe, so keep reading meanwhile. */
+
             (void)x11_pump(c);
             if (++waited > X11_REPLY_TIMEOUT_MS) {
                 c->broken = true;
@@ -84,10 +79,9 @@ static int32_t raw_send_all(x11_conn_t *c, const uint8_t *data, uint32_t len)
     return c->broken ? -1 : 0;
 }
 
-/* Send one request; returns its sequence number. */
 static uint16_t send_request(x11_conn_t *c, uint8_t *req, uint32_t len)
 {
-    /* Requests are padded to 4 bytes; the length field counts words. */
+
     put16(req + 2, len / 4u);
     c->seq = (uint16_t)(c->seq + 1u);
     (void)raw_send_all(c, req, len);
@@ -97,21 +91,19 @@ static uint16_t send_request(x11_conn_t *c, uint8_t *req, uint32_t len)
 static void queue_event(x11_conn_t *c, const uint8_t *ev)
 {
     if (c->ev_count >= X11_EVQ_SIZE) {
-        return; /* overrun: the oldest are what the caller has seen least */
+        return;
     }
     memcpy(c->evq[c->ev_head], ev, X11_EVENT_SIZE);
     c->ev_head = (c->ev_head + 1u) % X11_EVQ_SIZE;
     ++c->ev_count;
 }
 
-/* Length of the complete message at the front of rbuf, or 0 if more bytes
- * are needed. */
 static uint32_t front_message_len(const x11_conn_t *c)
 {
     if (c->rlen < 32u) return 0u;
     uint8_t kind = c->rbuf[0];
     uint32_t len = 32u;
-    if (kind == 1u || (kind & 0x7Fu) == 35u) { /* reply / GenericEvent */
+    if (kind == 1u || (kind & 0x7Fu) == 35u) {
         len += get32(c->rbuf + 4) * 4u;
     }
     return c->rlen >= len ? len : 0u;
@@ -136,7 +128,7 @@ static void read_socket(x11_conn_t *c)
             continue;
         }
         if (n == 0) {
-            c->broken = true; /* the server went away */
+            c->broken = true;
         }
         break;
     }
@@ -157,8 +149,7 @@ int32_t x11_pump(x11_conn_t *c)
         } else if (kind != 1u) {
             queue_event(c, c->rbuf);
         }
-        /* A reply nobody is waiting for: dropped. Every request with a
-         * reply is waited for synchronously. */
+
         consume_front(c, len);
     }
     return c->ev_count > 0u ? 1 : 0;
@@ -175,12 +166,9 @@ int32_t x11_next_event(x11_conn_t *c, uint8_t out[X11_EVENT_SIZE])
     return 1;
 }
 
-/* Wait for the reply to `seq`. Copies up to `cap` bytes of it into `out` and
- * returns its full length, or -1 for an error reply / a dead connection. */
 static int32_t wait_reply(x11_conn_t *c, uint16_t seq, uint8_t *out,
                           uint32_t cap);
 
-/* The major opcode of extension `name`, or 0 when the server lacks it. */
 static uint8_t query_extension(x11_conn_t *c, const char *name)
 {
     uint32_t nlen = (uint32_t)strlen(name);
@@ -266,7 +254,6 @@ int32_t x11_connect(x11_conn_t *c, uint32_t display, uint32_t timeout_ms)
         return -1;
     }
 
-    /* Setup reply: 8-byte header, then `length` words. */
     uint64_t deadline = get_uptime_ms() + timeout_ms;
     for (;;) {
         read_socket(c);
@@ -293,8 +280,6 @@ int32_t x11_connect(x11_conn_t *c, uint32_t display, uint32_t timeout_ms)
     c->screen_h = get16(screen + 22);
     consume_front(c, total);
 
-    /* XTEST: how input reaches the server. X-Resource: who else is
-     * connected (x11_count_other_clients). */
     c->xtest_opcode = query_extension(c, "XTEST");
     c->xres_opcode = query_extension(c, "X-Resource");
     return c->broken ? -1 : 0;
@@ -305,9 +290,9 @@ int32_t x11_count_other_clients(x11_conn_t *c)
     if (c == NULL || c->broken || c->xres_opcode == 0u) return -1;
     uint8_t req[4];
     req[0] = c->xres_opcode;
-    req[1] = 1u; /* X_XResQueryClients */
+    req[1] = 1u;
     uint16_t seq = send_request(c, req, sizeof req);
-    /* 32-byte header, then {resource_base, resource_mask} per client. */
+
     static uint8_t rep[32 + 8 * 1024];
     int32_t len = wait_reply(c, seq, rep, sizeof rep);
     if (len < 32) return -1;
@@ -315,10 +300,10 @@ int32_t x11_count_other_clients(x11_conn_t *c)
     uint32_t listed = ((uint32_t)len < sizeof rep ? (uint32_t)len : sizeof rep);
     listed = (listed - 32u) / 8u;
     if (listed > total) listed = total;
-    int32_t others = (int32_t)(total - listed); /* beyond the buffer */
+    int32_t others = (int32_t)(total - listed);
     for (uint32_t i = 0; i < listed; ++i) {
         const uint32_t base = get32(rep + 32 + i * 8u);
-        /* Client 0 is the server itself (resource base 0). */
+
         if (base != 0u && base != c->id_base) ++others;
     }
     return others;
@@ -343,7 +328,7 @@ int32_t x11_sync(x11_conn_t *c)
     uint16_t seq = send_request(c, req, sizeof req);
     if (wait_reply(c, seq, NULL, 0u) < 0) return -1;
     (void)first;
-    /* An error for a request sent since the previous sync? */
+
     if (c->last_error != before || c->last_error_seq != before_seq) {
         return -1;
     }
@@ -455,7 +440,7 @@ void x11_select_input(x11_conn_t *c, uint32_t window, uint32_t event_mask)
     memset(req, 0, sizeof req);
     req[0] = OP_ChangeWindowAttributes;
     put32(req + 4, window);
-    put32(req + 8, 1u << 11); /* CWEventMask */
+    put32(req + 8, 1u << 11);
     put32(req + 12, event_mask);
     (void)send_request(c, req, sizeof req);
 }
@@ -487,9 +472,9 @@ void x11_set_input_focus(x11_conn_t *c, uint32_t window)
     uint8_t req[12];
     memset(req, 0, sizeof req);
     req[0] = OP_SetInputFocus;
-    req[1] = 1u; /* RevertToPointerRoot */
+    req[1] = 1u;
     put32(req + 4, window);
-    put32(req + 8, 0u); /* CurrentTime */
+    put32(req + 8, 0u);
     (void)send_request(c, req, sizeof req);
 }
 
@@ -510,7 +495,7 @@ void x11_change_property32(x11_conn_t *c, uint32_t window, uint32_t property,
     if (count > 16u) count = 16u;
     memset(req, 0, sizeof req);
     req[0] = OP_ChangeProperty;
-    req[1] = 0u; /* Replace */
+    req[1] = 0u;
     put32(req + 4, window);
     put32(req + 8, property);
     put32(req + 12, type);
@@ -526,7 +511,7 @@ static void send_event(x11_conn_t *c, uint32_t window, uint32_t mask,
     uint8_t req[44];
     memset(req, 0, sizeof req);
     req[0] = OP_SendEvent;
-    req[1] = 0u; /* propagate: false */
+    req[1] = 0u;
     put32(req + 4, window);
     put32(req + 8, mask);
     memcpy(req + 12, ev, 32u);
@@ -572,10 +557,10 @@ void x11_fake_input(x11_conn_t *c, uint8_t type, uint8_t detail, int16_t x,
     req[1] = XTEST_FakeInput;
     req[4] = type;
     req[5] = detail;
-    put32(req + 8, 0u);      /* time: now */
+    put32(req + 8, 0u);
     put32(req + 12, type == X11_MotionNotify ? c->root : 0u);
     put16(req + 24, (uint16_t)x);
     put16(req + 26, (uint16_t)y);
-    req[35] = 0u;            /* deviceid: core */
+    req[35] = 0u;
     (void)send_request(c, req, sizeof req);
 }

@@ -1,5 +1,3 @@
-/* ImplusOS desktop theme. See Theme.h. */
-
 #include "Theme.h"
 
 #include "File.h"
@@ -7,8 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Applied in this order, each over the last -- the same as the window
- * manager (Core/WM_Main.c): the shipped theme, then the user's choice. */
 static const char *const k_theme_paths[] = {
     "/Userland/com.ImplusOS.windowmanager/Resource/Themes/Default.theme",
     "/var/System/shell.theme",
@@ -31,7 +27,6 @@ uint32_t color_alpha(uint32_t argb, uint32_t percent)
     return (argb & 0x00FFFFFFu) | (((255u * percent + 50u) / 100u) << 24);
 }
 
-/* Rec. 601 luma, 0..255. */
 static uint32_t luma(uint32_t c)
 {
     return (((c >> 16) & 0xFFu) * 299u + ((c >> 8) & 0xFFu) * 587u +
@@ -53,7 +48,7 @@ void theme_init(theme_t *t, uint32_t accent, bool dark)
         t->text_dim    = 0xFFA5A5AFu;
         t->danger      = 0xFFF2706Bu;
         t->on_danger   = 0xFF2A0705u;
-        /* A deep accent disappears on a dark surface; lift it. */
+
         if (luma(accent) < 110u) accent = color_mix(accent, 0xFFFFFFFFu, 40u);
     } else {
         t->bg          = 0xFFF4F4F6u;
@@ -142,7 +137,6 @@ void theme_get_desktop(uint32_t *accent, bool *dark)
     if (dark) *dark = d;
 }
 
-/* `c` as a pure grey of the same brightness, alpha kept. */
 static uint32_t to_grey(uint32_t c)
 {
     uint32_t l = luma(c);
