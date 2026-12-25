@@ -5,7 +5,7 @@
 #include "Serial.h"
 #include "Window.h"
 
-#include "../../../Kernel/Source/Include/Kernel/keycodes.h"
+#include "../../../Kernel/Source/Include/Kernel/KeyCodes.h"
 
 #include <math.h>
 #include <stdio.h>
