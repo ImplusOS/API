@@ -23,17 +23,6 @@ typedef enum {
     UI_ICON_COUNT
 } ui_icon_t;
 
-typedef enum {
-    UI_ROW = 0, UI_COL,
-    UI_LABEL,
-    UI_BUTTON,
-    UI_SPACER,
-    UI_TEXTBOX,
-    UI_TEXTAREA,
-    UI_LIST,
-    UI_CANVAS,
-} ui_kind_t;
-
 typedef struct ui_widget ui_widget_t;
 typedef struct ui_canvas ui_canvas_t;
 
@@ -46,56 +35,20 @@ typedef struct {
     bool    inside;
 } ui_pointer_t;
 
-typedef void (*ui_cb_t)(ui_widget_t *w);
 typedef void (*ui_paint_cb_t)(ui_widget_t *w, ui_canvas_t *c);
 typedef void (*ui_pointer_cb_t)(ui_widget_t *w, const ui_pointer_t *p);
 
-typedef struct {
-    ui_icon_t icon;
-    char text[128];
-    char subtext[96];
-} ui_row_t;
+#define UI_MAX_CHILDREN 32u
 
 struct ui_widget {
-    ui_kind_t kind;
-
-    int32_t  pad, gap;
-    uint32_t grow;
-    uint32_t min_w, min_h;
-    bool     bar;
-
-    char      text[192];
-    ui_icon_t icon;
-    float     font;
-
-    bool      dim;
-    bool      primary;
-
-    ui_row_t *rows;
-    uint32_t  row_count, row_cap;
-    int32_t   sel;
-    uint32_t  scroll;
-    bool      single_click;
-
-    char     *buf;
-    uint32_t  len, cap, caret;
-    bool      editable;
-
-    ui_cb_t         on_action;
-    ui_cb_t         on_change;
     ui_paint_cb_t   on_paint;
     ui_pointer_cb_t on_pointer;
     void           *user;
 
-    ui_widget_t *parent;
-    ui_widget_t *children[32];
+    ui_widget_t *children[UI_MAX_CHILDREN];
     uint32_t     child_count;
 
     int32_t  x, y, w, h;
-    bool     hover, pressed;
-    uint32_t top_line, vis_lines, painted_caret;
-    uint64_t click_ms;
-    int32_t  click_row;
 };
 
 typedef struct {
@@ -103,7 +56,6 @@ typedef struct {
     uint32_t    *fb;
     uint32_t     fb_w, fb_h;
     ui_widget_t *root;
-    ui_widget_t *focus;
     theme_t      theme;
 
     void (*on_tick)(void);
@@ -121,7 +73,6 @@ void      ui_redraw(void);
 typedef struct ui_dialog ui_dialog_t;
 
 typedef struct {
-    bool         btn_prev;
     uint8_t      buttons_prev;
     ui_widget_t *capture, *last;
 } ui_pointer_state_t;
@@ -131,7 +82,6 @@ struct ui_dialog {
     uint32_t    *fb;
     uint32_t     fb_w, fb_h;
     ui_widget_t *root;
-    ui_widget_t *focus;
 
     bool (*on_key)(ui_dialog_t *d, const input_keyboard_event_t *ev);
 
@@ -147,28 +97,8 @@ ui_dialog_t *ui_dialog_open(uint32_t width, uint32_t height, const char *title);
 
 void ui_dialog_close(ui_dialog_t *d);
 
-ui_widget_t *ui_row(ui_widget_t *parent, int32_t pad, int32_t gap);
-ui_widget_t *ui_col(ui_widget_t *parent, int32_t pad, int32_t gap);
-ui_widget_t *ui_bar(ui_widget_t *parent, uint32_t height);
-ui_widget_t *ui_label(ui_widget_t *parent, const char *text);
-ui_widget_t *ui_title(ui_widget_t *parent, const char *text);
-ui_widget_t *ui_caption(ui_widget_t *parent, const char *text);
-ui_widget_t *ui_button(ui_widget_t *parent, const char *text, ui_icon_t icon,
-                       ui_cb_t on_action, void *user);
-ui_widget_t *ui_spacer(ui_widget_t *parent);
-ui_widget_t *ui_textbox(ui_widget_t *parent, const char *text);
-ui_widget_t *ui_textarea(ui_widget_t *parent);
-ui_widget_t *ui_list(ui_widget_t *parent);
 ui_widget_t *ui_canvas(ui_widget_t *parent, ui_paint_cb_t on_paint,
                        ui_pointer_cb_t on_pointer, void *user);
-
-void        ui_set_text(ui_widget_t *w, const char *text);
-const char *ui_get_text(const ui_widget_t *w);
-void        ui_focus(ui_widget_t *w);
-
-void ui_list_clear(ui_widget_t *list);
-void ui_list_add(ui_widget_t *list, ui_icon_t icon, const char *text,
-                 const char *subtext);
 
 struct ui_canvas {
     int32_t w, h;

@@ -59,8 +59,6 @@ static bool      g_running = true;
 static ui_dialog_t       *g_dialogs[UI_MAX_DIALOGS];
 static ui_pointer_state_t g_app_pointer;
 
-static ui_widget_t       *g_paint_focus;
-
 static uint8_t *read_file(const char *path, uint32_t max, uint32_t *out_size)
 {
     file_stat_t st;
@@ -149,14 +147,6 @@ static void round_rect(ui_canvas_t *c, int x, int y, int w, int h, int r, uint32
             put(c, x + i, y + h - 1 - j, col);
             put(c, x + w - 1 - i, y + h - 1 - j, col);
         }
-}
-
-static void boxed(ui_canvas_t *c, int x, int y, int w, int h, int r,
-                  uint32_t bg, uint32_t outline, int t)
-{
-    round_rect(c, x, y, w, h, r, outline);
-    if (w > 2 * t && h > 2 * t)
-        round_rect(c, x + t, y + t, w - 2 * t, h - 2 * t, r > t ? r - t : 0, bg);
 }
 
 static void frame(ui_canvas_t *c, int x, int y, int w, int h, uint32_t col)
@@ -253,12 +243,6 @@ static void text(ui_canvas_t *c, int x, int top, const char *s, float px,
         pen += (float)adv * sc;
         prev = cp;
     }
-}
-
-static void text_mid(ui_canvas_t *c, int x, int y, int h, const char *s,
-                     float px, uint32_t col, int clip_w)
-{
-    text(c, x, y + (h - (int)px - 3) / 2, s, px, col, clip_w);
 }
 
 #define ICON_DIR "/Userland/com.ImplusOS.windowmanager/Resource/Icons/md/"
@@ -382,547 +366,62 @@ void ui_draw_image(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
     }
 }
 
-static ui_widget_t *add(ui_widget_t *parent, ui_kind_t kind)
+static ui_widget_t *add(ui_widget_t *parent)
 {
     ui_widget_t *w = calloc(1, sizeof(*w));
     if (!w) {
         process_exit(1);
     }
-    w->kind = kind;
-    w->sel = -1;
-    w->click_row = -1;
-    w->editable = true;
-    if (parent && parent->child_count < 32) {
-        w->parent = parent;
+    if (parent && parent->child_count < UI_MAX_CHILDREN) {
         parent->children[parent->child_count++] = w;
     }
     return w;
 }
 
-static void set_buf(ui_widget_t *w, const char *s)
-{
-    uint32_t n = s ? (uint32_t)strlen(s) : 0u;
-    if (n + 1u > w->cap) {
-        uint32_t cap = n + 1024u;
-        w->buf = ui_realloc(w->buf, w->cap, cap);
-        w->cap = w->buf ? cap : 0u;
-        if (!w->buf) { w->len = w->caret = 0; return; }
-    }
-    if (n) memcpy(w->buf, s, n);
-    w->buf[n] = '\0';
-    w->len = n;
-}
-
-ui_widget_t *ui_row(ui_widget_t *p, int32_t pad, int32_t gap)
-{
-    ui_widget_t *w = add(p, UI_ROW);
-    w->pad = pad; w->gap = gap; w->grow = 1;
-    return w;
-}
-ui_widget_t *ui_col(ui_widget_t *p, int32_t pad, int32_t gap)
-{
-    ui_widget_t *w = add(p, UI_COL);
-    w->pad = pad; w->gap = gap; w->grow = 1;
-    return w;
-}
-ui_widget_t *ui_bar(ui_widget_t *p, uint32_t height)
-{
-    ui_widget_t *w = ui_row(p, 8, 6);
-    w->grow = 0; w->min_h = height; w->bar = true;
-    return w;
-}
-ui_widget_t *ui_label(ui_widget_t *p, const char *t)
-{
-    ui_widget_t *w = add(p, UI_LABEL);
-    if (t) strncpy(w->text, t, sizeof(w->text) - 1);
-    return w;
-}
-ui_widget_t *ui_title(ui_widget_t *p, const char *t)
-{
-    ui_widget_t *w = ui_label(p, t);
-    w->font = THEME_FONT_TITLE;
-    return w;
-}
-ui_widget_t *ui_caption(ui_widget_t *p, const char *t)
-{
-    ui_widget_t *w = ui_label(p, t);
-    w->font = THEME_FONT_SMALL; w->dim = true;
-    return w;
-}
-ui_widget_t *ui_button(ui_widget_t *p, const char *t, ui_icon_t ic, ui_cb_t cb, void *user)
-{
-    ui_widget_t *w = add(p, UI_BUTTON);
-    if (t) strncpy(w->text, t, sizeof(w->text) - 1);
-    w->icon = ic; w->on_action = cb; w->user = user;
-    return w;
-}
-ui_widget_t *ui_spacer(ui_widget_t *p)
-{
-    ui_widget_t *w = add(p, UI_SPACER);
-    w->grow = 1;
-    return w;
-}
-ui_widget_t *ui_textbox(ui_widget_t *p, const char *t)
-{
-    ui_widget_t *w = add(p, UI_TEXTBOX);
-    set_buf(w, t);
-    w->caret = w->len;
-    return w;
-}
-ui_widget_t *ui_textarea(ui_widget_t *p)
-{
-    ui_widget_t *w = add(p, UI_TEXTAREA);
-    w->grow = 1;
-    set_buf(w, "");
-    return w;
-}
-ui_widget_t *ui_list(ui_widget_t *p)
-{
-    ui_widget_t *w = add(p, UI_LIST);
-    w->grow = 1;
-    return w;
-}
 ui_widget_t *ui_canvas(ui_widget_t *p, ui_paint_cb_t on_paint,
                        ui_pointer_cb_t on_pointer, void *user)
 {
-    ui_widget_t *w = add(p, UI_CANVAS);
-    w->grow = 1;
+    ui_widget_t *w = add(p);
     w->on_paint = on_paint; w->on_pointer = on_pointer; w->user = user;
     return w;
 }
 
-void ui_set_text(ui_widget_t *w, const char *t)
+/* A window's canvases share its height equally. */
+static void layout(ui_widget_t *root, int w, int h)
 {
-    if (!w) return;
-    if (w->kind == UI_TEXTBOX || w->kind == UI_TEXTAREA) {
-        set_buf(w, t);
-        w->caret = w->kind == UI_TEXTBOX ? w->len : 0u;
-        w->top_line = 0;
-        w->painted_caret = UINT32_MAX;
-    } else {
-        strncpy(w->text, t ? t : "", sizeof(w->text) - 1);
-        w->text[sizeof(w->text) - 1] = '\0';
-    }
-    g_dirty = true;
-}
-
-const char *ui_get_text(const ui_widget_t *w)
-{
-    if (!w) return "";
-    if (w->kind == UI_TEXTBOX || w->kind == UI_TEXTAREA) return w->buf ? w->buf : "";
-    return w->text;
-}
-
-void ui_focus(ui_widget_t *w)
-{
-
-    ui_widget_t *root = w;
-    while (root && root->parent) root = root->parent;
-    ui_dialog_t *d = NULL;
-    for (uint32_t i = 0; i < UI_MAX_DIALOGS && root; ++i)
-        if (g_dialogs[i] && g_dialogs[i]->root == root) d = g_dialogs[i];
-    if (d) d->focus = w;
-    else if (g_ui) g_ui->focus = w;
-    g_dirty = true;
-}
-
-void ui_list_clear(ui_widget_t *l)
-{
-    if (!l) return;
-    l->row_count = 0; l->sel = -1; l->scroll = 0;
-    g_dirty = true;
-}
-
-void ui_list_add(ui_widget_t *l, ui_icon_t ic, const char *t, const char *sub)
-{
-    if (!l) return;
-    if (l->row_count >= l->row_cap) {
-        uint32_t cap = l->row_cap ? l->row_cap * 2 : 64;
-        ui_row_t *rows = ui_realloc(l->rows, l->row_cap * sizeof(ui_row_t),
-                                    cap * sizeof(ui_row_t));
-        if (!rows) return;
-        l->rows = rows; l->row_cap = cap;
-    }
-    ui_row_t *r = &l->rows[l->row_count++];
-    memset(r, 0, sizeof(*r));
-    r->icon = ic;
-    if (t) strncpy(r->text, t, sizeof(r->text) - 1);
-    if (sub) strncpy(r->subtext, sub, sizeof(r->subtext) - 1);
-    g_dirty = true;
-}
-
-#define ROW_H    48
-#define CTRL_H   36
-#define LIST_PAD 4
-
-static float label_px(const ui_widget_t *w) { return w->font > 0 ? w->font : THEME_FONT_BODY; }
-
-static int natural(const ui_widget_t *w, bool horizontal)
-{
-    switch (w->kind) {
-    case UI_LABEL:
-        return horizontal ? text_w_n(w->text, -1, label_px(w)) + 4 : (int)label_px(w) + 10;
-    case UI_BUTTON:
-        if (!w->text[0]) return CTRL_H;
-        return horizontal ? text_w_n(w->text, -1, THEME_FONT_BODY) + (w->icon ? 50 : 28)
-                          : CTRL_H;
-    case UI_TEXTBOX: return horizontal ? 160 : CTRL_H;
-    default:         return 0;
-    }
-}
-
-static void layout(ui_widget_t *w, int x, int y, int cw, int ch)
-{
-    w->x = x; w->y = y; w->w = cw; w->h = ch;
-    if (w->kind != UI_ROW && w->kind != UI_COL) return;
-    int n = (int)w->child_count;
-    if (n == 0) return;
-
-    bool horiz = w->kind == UI_ROW;
-    int inner_w = cw - 2 * w->pad, inner_h = ch - 2 * w->pad;
-    int avail = (horiz ? inner_w : inner_h) - w->gap * (n - 1);
-
-    int fixed = 0, grow_sum = 0;
+    root->x = root->y = 0;
+    root->w = w; root->h = h;
+    const int n = (int)root->child_count;
     for (int i = 0; i < n; ++i) {
-        ui_widget_t *c = w->children[i];
-        int min = horiz ? (int)c->min_w : (int)c->min_h;
-        if (c->grow) grow_sum += (int)c->grow;
-        else fixed += natural(c, horiz) > min ? natural(c, horiz) : min;
-    }
-
-    int num = 1, den = 1;
-    if (fixed > avail && fixed > 0) { num = avail > 0 ? avail : 0; den = fixed; }
-    int spare = avail - fixed * num / den;
-    if (spare < 0) spare = 0;
-
-    int cur = horiz ? x + w->pad : y + w->pad;
-    for (int i = 0; i < n; ++i) {
-        ui_widget_t *c = w->children[i];
-        int min = horiz ? (int)c->min_w : (int)c->min_h, m;
-        if (c->grow && grow_sum) {
-            m = spare * (int)c->grow / grow_sum;
-            if (m < min && min <= avail) m = min;
-        } else {
-            m = natural(c, horiz);
-            if (m < min) m = min;
-            m = m * num / den;
-        }
-        if (m < 0) m = 0;
-        if (horiz) layout(c, cur, y + w->pad, m, inner_h);
-        else       layout(c, x + w->pad, cur, inner_w, m);
-        cur += m + w->gap;
+        ui_widget_t *c = root->children[i];
+        c->x = 0; c->w = w;
+        c->y = h * i / n;
+        c->h = h * (i + 1) / n - c->y;
     }
 }
 
-static int list_visible(const ui_widget_t *w)
+static void paint(ui_canvas_t *c, ui_widget_t *root)
 {
-    int vis = (w->h - 2 * LIST_PAD) / ROW_H;
-    return vis > 0 ? vis : 1;
-}
-
-static void list_clamp(ui_widget_t *w)
-{
-    int max = (int)w->row_count - list_visible(w);
-    if (max < 0) max = 0;
-    if ((int)w->scroll > max) w->scroll = (uint32_t)max;
-}
-
-static void paint_textarea(ui_canvas_t *c, const theme_t *t, ui_widget_t *w, bool focus)
-{
-    int x = w->x, y = w->y, pad = 10;
-    boxed(c, x, y, w->w, w->h, THEME_RADIUS, t->surface,
-          focus ? t->accent : t->border, focus ? 2 : 1);
-    float px = THEME_FONT_BODY;
-    int lh = (int)px + 6;
-    int vis = (w->h - 2 * pad) / lh;
-    if (vis < 1) vis = 1;
-    w->vis_lines = (uint32_t)vis;
-
-    uint32_t cl = 0, line_start = 0, lines = 1;
-    for (uint32_t i = 0; i < w->len; ++i) {
-        if (w->buf[i] != '\n') continue;
-        if (i < w->caret) { cl++; line_start = i + 1; }
-        lines++;
-    }
-
-    if (w->caret != w->painted_caret) {
-        w->painted_caret = w->caret;
-        if (cl < w->top_line) w->top_line = cl;
-        if (cl >= w->top_line + (uint32_t)vis) w->top_line = cl - (uint32_t)vis + 1;
-    }
-    if (w->top_line + (uint32_t)vis > lines)
-        w->top_line = lines > (uint32_t)vis ? lines - (uint32_t)vis : 0u;
-
-    char buf[512];
-    const char *p = w->buf;
-    for (uint32_t ln = 0; p; ++ln) {
-        const char *e = strchr(p, '\n');
-        size_t n = e ? (size_t)(e - p) : strlen(p);
-        if (ln >= w->top_line + (uint32_t)vis) break;
-        if (ln >= w->top_line) {
-            if (n > sizeof(buf) - 1) n = sizeof(buf) - 1;
-            memcpy(buf, p, n); buf[n] = '\0';
-            text(c, x + pad, y + pad + (int)(ln - w->top_line) * lh, buf, px, t->text,
-                 w->w - 2 * pad);
-        }
-        p = e ? e + 1 : NULL;
-    }
-    if (focus) {
-        int cx = x + pad + text_w_n(w->buf + line_start, (int)(w->caret - line_start), px);
-        fill(c, cx, y + pad + (int)(cl - w->top_line) * lh, 2, lh, t->accent);
-    }
-}
-
-static void paint(ui_canvas_t *c, ui_widget_t *w)
-{
-    const theme_t *t = &g_ui->theme;
-    int x = w->x, y = w->y, cw = w->w, ch = w->h;
-    bool focus = g_paint_focus == w;
-    uint32_t hover = color_alpha(t->text, w->pressed ? 14u : THEME_HOVER_PCT);
-
-    switch (w->kind) {
-    case UI_ROW: case UI_COL:
-        if (w->bar) {
-            fill(c, x, y, cw, ch, t->surface_alt);
-            fill(c, x, y + ch - 1, cw, 1, t->border);
-        }
-        for (uint32_t i = 0; i < w->child_count; ++i) paint(c, w->children[i]);
-        break;
-
-    case UI_LABEL:
-        text_mid(c, x + 2, y, ch, w->text, label_px(w), w->dim ? t->text_dim : t->text,
-                 cw - 4);
-        break;
-
-    case UI_BUTTON: {
-        uint32_t fg = t->text;
-        if (w->primary) {
-            round_rect(c, x, y, cw, ch, THEME_RADIUS, t->accent);
-            fg = t->on_accent;
-        } else if (w->text[0]) {
-            boxed(c, x, y, cw, ch, THEME_RADIUS, t->surface, t->border, 1);
-        }
-        if (w->hover || w->pressed)
-            round_rect(c, x, y, cw, ch, THEME_RADIUS,
-                       w->primary ? color_alpha(t->on_accent, 14u) : hover);
-        if (!w->text[0]) {
-            icon(c, x + (cw - 20) / 2, y + (ch - 20) / 2, 20, w->icon, fg);
-            break;
-        }
-
-        int content = text_w_n(w->text, -1, THEME_FONT_BODY) + (w->icon ? 24 : 0);
-        int tx = x + (cw - content) / 2;
-        if (tx < x + 12) tx = x + 12;
-        if (w->icon) { icon(c, tx, y + (ch - 18) / 2, 18, w->icon, fg); tx += 24; }
-        text_mid(c, tx, y, ch, w->text, THEME_FONT_BODY, fg, x + cw - 8 - tx);
-        break;
-    }
-
-    case UI_TEXTBOX: {
-        boxed(c, x, y, cw, ch, THEME_RADIUS, t->surface,
-              focus ? t->accent : t->border, focus ? 2 : 1);
-        float px = label_px(w);
-        int ty = y + (ch - (int)px - 3) / 2;
-        text(c, x + 10, ty, w->buf, px, t->text, cw - 20);
-        if (focus)
-            fill(c, x + 10 + text_w_n(w->buf, (int)w->caret, px), ty - 2, 2,
-                 (int)px + 6, t->accent);
-        break;
-    }
-
-    case UI_TEXTAREA:
-        paint_textarea(c, t, w, focus);
-        break;
-
-    case UI_LIST: {
-        boxed(c, x, y, cw, ch, THEME_RADIUS, t->surface, focus ? t->accent : t->border, 1);
-        list_clamp(w);
-        int vis = list_visible(w);
-        for (int i = 0; i < vis && w->scroll + (uint32_t)i < w->row_count; ++i) {
-            uint32_t ri = w->scroll + (uint32_t)i;
-            const ui_row_t *r = &w->rows[ri];
-            int ry = y + LIST_PAD + i * ROW_H;
-            if ((int)ri == w->sel)
-                round_rect(c, x + 4, ry + 2, cw - 8, ROW_H - 4, THEME_RADIUS, t->accent_soft);
-            if (r->icon) icon(c, x + 14, ry + (ROW_H - 22) / 2, 22, r->icon, t->text);
-            int tx = x + (r->icon ? 48 : 16), avail = cw - (tx - x) - 14;
-            if (r->subtext[0]) {
-                text(c, tx, ry + 6, r->text, THEME_FONT_BODY, t->text, avail);
-                text(c, tx, ry + 26, r->subtext, THEME_FONT_SMALL, t->text_dim, avail);
-            } else {
-                text_mid(c, tx, ry, ROW_H, r->text, THEME_FONT_BODY, t->text, avail);
-            }
-        }
-        if ((int)w->row_count > vis) {
-            int track = ch - 2 * LIST_PAD;
-            int th = track * vis / (int)w->row_count;
-            if (th < 24) th = 24;
-            int ty = (track - th) * (int)w->scroll / ((int)w->row_count - vis);
-            round_rect(c, x + cw - 7, y + LIST_PAD + ty, 4, th, 2, t->border);
-        }
-        break;
-    }
-
-    case UI_CANVAS: {
-        if (!w->on_paint || cw <= 0 || ch <= 0) break;
+    for (uint32_t i = 0; i < root->child_count; ++i) {
+        ui_widget_t *w = root->children[i];
+        if (!w->on_paint || w->w <= 0 || w->h <= 0) continue;
         ui_canvas_t sub = *c;
-        sub.ox = x; sub.oy = y; sub.w = cw; sub.h = ch;
-        if (x > sub.cx0) sub.cx0 = x;
-        if (y > sub.cy0) sub.cy0 = y;
-        if (x + cw < sub.cx1) sub.cx1 = x + cw;
-        if (y + ch < sub.cy1) sub.cy1 = y + ch;
+        sub.ox = w->x; sub.oy = w->y; sub.w = w->w; sub.h = w->h;
+        if (w->x > sub.cx0) sub.cx0 = w->x;
+        if (w->y > sub.cy0) sub.cy0 = w->y;
+        if (w->x + w->w < sub.cx1) sub.cx1 = w->x + w->w;
+        if (w->y + w->h < sub.cy1) sub.cy1 = w->y + w->h;
         if (sub.cx0 < sub.cx1 && sub.cy0 < sub.cy1) w->on_paint(w, &sub);
-        break;
-    }
-
-    case UI_SPACER:
-        break;
     }
 }
 
-static ui_widget_t *hit(ui_widget_t *w, int x, int y)
+static ui_widget_t *hit(ui_widget_t *root, int x, int y)
 {
-    if (x < w->x || x >= w->x + w->w || y < w->y || y >= w->y + w->h) return NULL;
-    for (int i = (int)w->child_count - 1; i >= 0; --i) {
-        ui_widget_t *h = hit(w->children[i], x, y);
-        if (h) return h;
+    for (uint32_t i = root->child_count; i-- > 0u;) {
+        ui_widget_t *w = root->children[i];
+        if (x >= w->x && x < w->x + w->w && y >= w->y && y < w->y + w->h) return w;
     }
-    if (w->kind == UI_ROW || w->kind == UI_COL || w->kind == UI_SPACER ||
-        w->kind == UI_LABEL)
-        return NULL;
-    return w;
-}
-
-static void clear_hover(ui_widget_t *w)
-{
-    w->hover = w->pressed = false;
-    for (uint32_t i = 0; i < w->child_count; ++i) clear_hover(w->children[i]);
-}
-
-static void changed(ui_widget_t *w)
-{
-    if (w->on_change) w->on_change(w);
-}
-
-static void buf_insert(ui_widget_t *w, const char *s, uint32_t n)
-{
-    if (w->len + n + 1u > w->cap) {
-        uint32_t cap = w->cap + n + 2048u;
-        char *b = ui_realloc(w->buf, w->cap, cap);
-        if (!b) return;
-        w->buf = b; w->cap = cap;
-    }
-    memmove(w->buf + w->caret + n, w->buf + w->caret, w->len - w->caret + 1u);
-    memcpy(w->buf + w->caret, s, n);
-    w->len += n; w->caret += n;
-    changed(w);
-}
-
-static void buf_backspace(ui_widget_t *w)
-{
-    if (w->caret == 0) return;
-    memmove(w->buf + w->caret - 1, w->buf + w->caret, w->len - w->caret + 1u);
-    w->caret--; w->len--;
-    changed(w);
-}
-
-static uint32_t line_start(const ui_widget_t *w, uint32_t i)
-{
-    while (i > 0 && w->buf[i - 1] != '\n') i--;
-    return i;
-}
-
-static uint32_t line_end(const ui_widget_t *w, uint32_t i)
-{
-    while (i < w->len && w->buf[i] != '\n') i++;
-    return i;
-}
-
-static void caret_lines(ui_widget_t *w, int lines)
-{
-    uint32_t col = w->caret - line_start(w, w->caret);
-    uint32_t pos = w->caret;
-    for (; lines < 0; ++lines) {
-        uint32_t s = line_start(w, pos);
-        if (s == 0) break;
-        pos = s - 1;
-    }
-    for (; lines > 0; --lines) {
-        uint32_t e = line_end(w, pos);
-        if (e >= w->len) break;
-        pos = e + 1;
-    }
-    uint32_t s = line_start(w, pos), len = line_end(w, pos) - s;
-    w->caret = s + (col < len ? col : len);
-}
-
-static void key_text(ui_widget_t *f, const input_keyboard_event_t *ev)
-{
-    char c = (char)ev->ascii;
-    bool multi = f->kind == UI_TEXTAREA;
-    if (ev->keycode == KEY_LEFT)       { if (f->caret > 0) f->caret--; }
-    else if (ev->keycode == KEY_RIGHT) { if (f->caret < f->len) f->caret++; }
-    else if (multi && ev->keycode == KEY_UP)   caret_lines(f, -1);
-    else if (multi && ev->keycode == KEY_DOWN) caret_lines(f, 1);
-    else if (multi && (ev->keycode == KEY_PAGEUP || ev->keycode == KEY_PAGEDOWN)) {
-        int page = f->vis_lines ? (int)f->vis_lines : 16;
-        caret_lines(f, ev->keycode == KEY_PAGEUP ? -page : page);
-    } else if (c == '\r' || c == '\n') {
-        if (!multi) { if (f->on_action) f->on_action(f); }
-        else if (f->editable) buf_insert(f, "\n", 1);
-    } else if (!f->editable) {
-        return;
-    } else if (c == 8 || c == 127) buf_backspace(f);
-    else if (multi && c == '\t') buf_insert(f, "    ", 4);
-    else if (c >= 32 && c < 127) buf_insert(f, &c, 1);
-}
-
-static void key_list(ui_widget_t *f, const input_keyboard_event_t *ev)
-{
-    int n = (int)f->row_count, sel = f->sel, page = list_visible(f);
-    if (n == 0) return;
-    switch (ev->keycode) {
-    case KEY_UP:       sel = sel > 0 ? sel - 1 : 0; break;
-    case KEY_DOWN:     sel = sel + 1 < n ? sel + 1 : n - 1; break;
-    case KEY_PAGEUP:   sel = sel < 0 ? 0 : sel - page; break;
-    case KEY_PAGEDOWN: sel = sel < 0 ? page - 1 : sel + page; break;
-    case KEY_HOME:     sel = 0; break;
-    case KEY_END:      sel = n - 1; break;
-    default:
-        if ((ev->ascii == '\r' || ev->ascii == '\n') && sel >= 0 && f->on_action)
-            f->on_action(f);
-        return;
-    }
-    if (sel < 0) sel = 0;
-    if (sel > n - 1) sel = n - 1;
-    f->sel = sel;
-
-    if (sel < (int)f->scroll) f->scroll = (uint32_t)sel;
-    else if (sel >= (int)f->scroll + page) f->scroll = (uint32_t)(sel - page + 1);
-}
-
-static void scroll_by(ui_widget_t *w, int delta)
-{
-    if (w->kind == UI_LIST) {
-        int next = (int)w->scroll + delta;
-        w->scroll = next < 0 ? 0u : (uint32_t)next;
-        list_clamp(w);
-    } else {
-        int next = (int)w->top_line + delta;
-        w->top_line = next < 0 ? 0u : (uint32_t)next;
-    }
-}
-
-static void press_list(ui_widget_t *h, int my)
-{
-    int idx = (int)h->scroll + (my - (h->y + LIST_PAD)) / ROW_H;
-    if (idx < 0 || idx >= (int)h->row_count) return;
-    uint64_t now = get_uptime_ms();
-    bool dbl = idx == h->click_row && now - h->click_ms < 350u;
-    h->sel = idx;
-    h->click_ms = now;
-    h->click_row = idx;
-    if ((dbl || h->single_click) && h->on_action) h->on_action(h);
+    return NULL;
 }
 
 ui_app_t *ui_create(uint32_t width, uint32_t height, const char *title)
@@ -936,8 +435,7 @@ ui_app_t *ui_create(uint32_t width, uint32_t height, const char *title)
     app->fb = window_get_backing_store(app->window, &app->fb_w, &app->fb_h);
     window_subscribe_keyboard(app->window);
     window_subscribe_mouse(app->window);
-    app->root = add(NULL, UI_COL);
-    app->root->grow = 1;
+    app->root = add(NULL);
     theme_load_desktop(&app->theme);
     g_ui = app;
     return app;
@@ -946,36 +444,15 @@ ui_app_t *ui_create(uint32_t width, uint32_t height, const char *title)
 void ui_quit(void) { g_running = false; }
 void ui_redraw(void) { g_dirty = true; }
 
-static void route_mouse(ui_widget_t *root, ui_widget_t **focus,
-                        ui_pointer_state_t *ps, const input_mouse_event_t *me)
+static void route_mouse(ui_widget_t *root, ui_pointer_state_t *ps,
+                        const input_mouse_event_t *me)
 {
     int mx = me->x, my = me->y;
-    bool btn = (me->buttons & INPUT_MOUSE_BTN_LEFT) != 0;
-    ui_widget_t *h = hit(root, mx, my);
-
-    clear_hover(root);
-    if (h) h->hover = true;
-    if (btn && !ps->btn_prev && h) {
-        h->pressed = true;
-        *focus = (h->kind == UI_TEXTBOX || h->kind == UI_TEXTAREA ||
-                  h->kind == UI_LIST) ? h : NULL;
-        if (h->kind == UI_LIST) press_list(h, my);
-    } else if (!btn && ps->btn_prev && h && h->kind == UI_BUTTON && h->on_action) {
-        h->on_action(h);
-    }
-    ps->btn_prev = btn;
-
-    if (me->wheel != 0) {
-        ui_widget_t *s = h;
-        while (s && s->kind != UI_LIST && s->kind != UI_TEXTAREA) s = s->parent;
-        if (s) scroll_by(s, me->wheel > 0 ? -3 : 3);
-    }
-
     uint8_t buttons = me->buttons & (INPUT_MOUSE_BTN_LEFT | INPUT_MOUSE_BTN_RIGHT |
                                      INPUT_MOUSE_BTN_MIDDLE);
     uint8_t down = (uint8_t)(buttons & ~ps->buttons_prev);
     uint8_t up = (uint8_t)(ps->buttons_prev & ~buttons);
-    ui_widget_t *under = h && h->kind == UI_CANVAS ? h : NULL;
+    ui_widget_t *under = hit(root, mx, my);
     if (!ps->capture && down && under) ps->capture = under;
     ui_widget_t *target = ps->capture ? ps->capture : under;
     ui_widget_t *last = ps->last;
@@ -993,20 +470,12 @@ static void route_mouse(ui_widget_t *root, ui_widget_t **focus,
     ps->buttons_prev = buttons;
 }
 
-static void key_to_widget(ui_widget_t *f, const input_keyboard_event_t *ke)
-{
-    if (!f) return;
-    if (f->kind == UI_TEXTBOX || f->kind == UI_TEXTAREA) key_text(f, ke);
-    else if (f->kind == UI_LIST) key_list(f, ke);
-}
-
 static void paint_window(uint32_t window, uint32_t *fb, uint32_t fb_w, uint32_t fb_h,
-                         ui_widget_t *root, ui_widget_t *focus)
+                         ui_widget_t *root)
 {
     ui_canvas_t c = { (int32_t)fb_w, (int32_t)fb_h, fb, (int32_t)fb_w, 0, 0, 0, 0,
                       (int32_t)fb_w, (int32_t)fb_h };
     fill(&c, 0, 0, c.w, c.h, g_ui->theme.bg);
-    g_paint_focus = focus;
     paint(&c, root);
     window_damage(window, 0, 0, fb_w, fb_h);
 }
@@ -1038,8 +507,7 @@ ui_dialog_t *ui_dialog_open(uint32_t width, uint32_t height, const char *title)
         free(d);
         return NULL;
     }
-    d->root = add(NULL, UI_COL);
-    d->root->grow = 1;
+    d->root = add(NULL);
     d->need_layout = true;
     g_dialogs[slot] = d;
     g_dirty = true;
@@ -1074,16 +542,13 @@ static void dialog_key(ui_dialog_t *d, const input_keyboard_event_t *ke)
 {
     if (d->closed) return;
     if (d->on_key && d->on_key(d, ke)) return;
-    if (ke->keycode == KEY_ESC) { dialog_cancel(d); return; }
-    key_to_widget(d->focus, ke);
+    if (ke->keycode == KEY_ESC) dialog_cancel(d);
 }
 
 static void free_tree(ui_widget_t *w)
 {
     if (!w) return;
     for (uint32_t i = 0; i < w->child_count; ++i) free_tree(w->children[i]);
-    free(w->rows);
-    free(w->buf);
     free(w);
 }
 
@@ -1139,9 +604,9 @@ _Noreturn void ui_run(void)
         while (window_input_mouse_poll_from(&me, &from) > 0) {
             ui_dialog_t *d = dialog_of_window(from);
             if (d) {
-                if (!d->closed) route_mouse(d->root, &d->focus, &d->pointer, &me);
+                if (!d->closed) route_mouse(d->root, &d->pointer, &me);
             } else if (from == 0u || from == app->window) {
-                route_mouse(app->root, &app->focus, &g_app_pointer, &me);
+                route_mouse(app->root, &g_app_pointer, &me);
             }
             g_dirty = true;
         }
@@ -1154,30 +619,28 @@ _Noreturn void ui_run(void)
             ui_dialog_t *d = dialog_of_window(from);
             if (d) { dialog_key(d, &ke); continue; }
             if (from != 0u && from != app->window) continue;
-            if (app->on_key && app->on_key(&ke)) continue;
-            key_to_widget(app->focus, &ke);
+            if (app->on_key) (void)app->on_key(&ke);
         }
 
         if (need_layout) {
-            layout(app->root, 0, 0, (int)app->fb_w, (int)app->fb_h);
+            layout(app->root, (int)app->fb_w, (int)app->fb_h);
             need_layout = false;
             g_dirty = true;
         }
         for (uint32_t i = 0; i < UI_MAX_DIALOGS; ++i) {
             ui_dialog_t *d = g_dialogs[i];
             if (!d || d->closed || !d->need_layout) continue;
-            layout(d->root, 0, 0, (int)d->fb_w, (int)d->fb_h);
+            layout(d->root, (int)d->fb_w, (int)d->fb_h);
             d->need_layout = false;
             g_dirty = true;
         }
         if (g_dirty) {
             g_dirty = false;
-            paint_window(app->window, app->fb, app->fb_w, app->fb_h, app->root,
-                         app->focus);
+            paint_window(app->window, app->fb, app->fb_w, app->fb_h, app->root);
             for (uint32_t i = 0; i < UI_MAX_DIALOGS; ++i) {
                 ui_dialog_t *d = g_dialogs[i];
                 if (d && !d->closed && d->fb)
-                    paint_window(d->window, d->fb, d->fb_w, d->fb_h, d->root, d->focus);
+                    paint_window(d->window, d->fb, d->fb_w, d->fb_h, d->root);
             }
         }
         sleep_ms(16);
