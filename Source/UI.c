@@ -386,7 +386,6 @@ ui_widget_t *ui_canvas(ui_widget_t *p, ui_paint_cb_t on_paint,
     return w;
 }
 
-/* A window's canvases share its height equally. */
 static void layout(ui_widget_t *root, int w, int h)
 {
     root->x = root->y = 0;
