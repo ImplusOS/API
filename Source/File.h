@@ -5,10 +5,10 @@
 typedef struct {
     char     name[256];
     uint8_t  is_dir;
-    uint8_t  reserved[3];
-    uint32_t size;
+    uint8_t  reserved[7];
+    uint64_t size;
 } file_dirent_t;
-_Static_assert(sizeof(file_dirent_t) == 264u,
+_Static_assert(sizeof(file_dirent_t) == 272u,
                "file_dirent_t must match the kernel's vfs_dirent_t");
 
 int32_t file_open(const char *path, uint64_t flags);
@@ -27,7 +27,7 @@ int32_t file_unlink(const char *path);
 int32_t file_rename(const char *old_path, const char *new_path);
 
 typedef struct {
-    uint32_t size;
+    uint64_t size;
     uint8_t  is_dir;
     uint8_t  exists;
 } file_stat_t;
@@ -54,6 +54,7 @@ _Static_assert(sizeof(file_info_t) == 312u,
                "file_info_t must match the kernel's syscall_file_info_t");
 
 int32_t file_get_info(const char *path, file_info_t *out, uint32_t want);
+int32_t file_set_owner(const char *path, uint32_t uid, uint32_t gid, uint32_t mode);
 int32_t file_pipe(int32_t fds[2]);
 int32_t file_dup(int32_t oldfd);
 int32_t file_dup2(int32_t oldfd, int32_t newfd);

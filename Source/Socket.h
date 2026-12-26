@@ -31,3 +31,12 @@ int32_t socket_get_option(int32_t sockfd, int32_t level,
 int32_t socket_shutdown(int32_t sockfd, int32_t how);
 
 int32_t unix_socket_is_listening(const char *path);
+int32_t unix_socket_open(void);
+int32_t unix_socket_bind(int32_t fd, const char *path);
+int32_t unix_socket_listen(int32_t fd, int32_t backlog);
+int32_t unix_socket_accept(int32_t fd);
+int32_t unix_socket_connect(int32_t fd, const char *path);
+int32_t unix_socket_send(int32_t fd, const void *data, uint32_t size);
+int32_t unix_socket_recv(int32_t fd, void *data, uint32_t size);
+int32_t unix_socket_close(int32_t fd);
+int64_t unix_socket_peer_uid(int32_t fd);

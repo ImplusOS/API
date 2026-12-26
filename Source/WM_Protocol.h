@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "Input.h"
+
 #define WM_CREATE_WINDOW        1
 #define WM_DESTROY_WINDOW       2
 #define WM_SET_WINDOW_RECT      3
@@ -37,6 +39,27 @@
 
 #define WM_CLOSE_REQUESTED    115
 
+#define WM_SETTINGS_CHANGED   118
+#define WM_TEXT_INPUT         119
+#define WM_SET_TEXT_CURSOR    120
+
+#define WM_TEXT_INPUT_MAX     192u
+
+#define WM_IME_KEY            121
+#define WM_IME_STATE          122
+
+#define WM_IME_STATE_PART_MAX 192u
+
+#define WM_IME_LINE_READY            'O'
+#define WM_IME_LINE_FAILED           'X'
+#define WM_IME_LINE_CONSUMED         'k'
+#define WM_IME_LINE_RESULT           'r'
+#define WM_IME_LINE_CURSOR           'p'
+#define WM_IME_LINE_SEGMENT          's'
+#define WM_IME_LINE_CHOSEN           'S'
+#define WM_IME_LINE_CANDIDATE        'c'
+#define WM_IME_LINE_CANDIDATE_CHOSEN 'C'
+
 #define WM_STATUS_OK             0
 #define WM_STATUS_INVALID_ARG  (-22)
 #define WM_STATUS_NOT_FOUND    (-2)
@@ -54,6 +77,32 @@ typedef struct {
     uint32_t width;
     uint32_t height;
 } wm_window_resized_t;
+
+typedef struct {
+    wm_msg_header_t header;
+    uint32_t length;
+    char     text[WM_TEXT_INPUT_MAX];
+} wm_text_input_t;
+
+typedef struct {
+    wm_msg_header_t header;
+    input_keyboard_event_t event;
+} wm_ime_key_t;
+
+typedef struct {
+    wm_msg_header_t header;
+    uint16_t part;
+    uint16_t parts;
+    uint32_t length;
+    char     text[WM_IME_STATE_PART_MAX];
+} wm_ime_state_t;
+
+typedef struct {
+    wm_msg_header_t header;
+    int32_t  x;
+    int32_t  y;
+    uint32_t height;
+} wm_text_cursor_t;
 
 typedef struct {
     wm_msg_header_t header;

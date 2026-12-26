@@ -5,6 +5,7 @@
 #include "LinuxEnv.h"
 #include "File.h"
 #include "Session.h"
+#include "Settings.h"
 #include "SystemInfo.h"
 
 #define LINUX_ENV_FILE_MAX   16384u
@@ -138,6 +139,23 @@ static int32_t linux_env_is_space(char c)
     return (c == ' ' || c == '\t' || c == '\r') ? 1 : 0;
 }
 
+static int32_t linux_env_add_joined(linux_env_t *env, const char *name,
+                                    const char *a, const char *b)
+{
+    char line[LINUX_ENV_PATH_MAX + 64u];
+    uint32_t nl = (uint32_t)strlen(name);
+    uint32_t al = (uint32_t)strlen(a);
+    uint32_t bl = (b != NULL) ? (uint32_t)strlen(b) : 0u;
+    if (nl + 1u + al + bl + 1u > sizeof line) {
+        return 0;
+    }
+    memcpy(line, name, nl);
+    line[nl] = '=';
+    memcpy(line + nl + 1u, a, al);
+    if (bl != 0u) memcpy(line + nl + 1u + al, b, bl);
+    return linux_env_add_line(env, line, nl + 1u + al + bl);
+}
+
 static int32_t linux_env_parse(linux_env_t *env, const char *text, uint32_t size,
                                uint32_t depth)
 {
@@ -145,6 +163,11 @@ static int32_t linux_env_parse(linux_env_t *env, const char *text, uint32_t size
     int32_t active[LINUX_ENV_IF_MAX + 1u];
     uint32_t level = 0u;
     int32_t added = 0;
+    desktop_settings_t settings;
+    (void)settings_load(&settings);
+    added += linux_env_add_joined(env, "TZ", settings_timezone_rule(&settings), NULL);
+    added += linux_env_add_joined(env, "LANGUAGE",
+        settings.language == SETTINGS_LANGUAGE_ENGLISH ? "en" : "ja", NULL);
     active[0] = 1;
 
     uint32_t pos = 0u;
@@ -222,23 +245,6 @@ static int32_t linux_env_load_file_depth(linux_env_t *env, const char *path,
     }
     (void)file_close(fd);
     return linux_env_parse(env, buffer, size, depth);
-}
-
-static int32_t linux_env_add_joined(linux_env_t *env, const char *name,
-                                    const char *a, const char *b)
-{
-    char line[LINUX_ENV_PATH_MAX + 64u];
-    uint32_t nl = (uint32_t)strlen(name);
-    uint32_t al = (uint32_t)strlen(a);
-    uint32_t bl = (b != NULL) ? (uint32_t)strlen(b) : 0u;
-    if (nl + 1u + al + bl + 1u > sizeof line) {
-        return 0;
-    }
-    memcpy(line, name, nl);
-    line[nl] = '=';
-    memcpy(line + nl + 1u, a, al);
-    if (bl != 0u) memcpy(line + nl + 1u + al, b, bl);
-    return linux_env_add_line(env, line, nl + 1u + al + bl);
 }
 
 int32_t linux_env_add_session(linux_env_t *env)

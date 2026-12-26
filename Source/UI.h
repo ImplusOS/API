@@ -61,6 +61,8 @@ typedef struct {
     void (*on_tick)(void);
 
     bool (*on_key)(const input_keyboard_event_t *ev);
+    void (*on_text)(const char *text);
+    void (*on_settings)(void);
 
     uint8_t modifiers;
 } ui_app_t;
@@ -69,6 +71,8 @@ ui_app_t *ui_create(uint32_t width, uint32_t height, const char *title);
 _Noreturn void ui_run(void);
 void      ui_quit(void);
 void      ui_redraw(void);
+uint32_t  ui_scale(void);
+void      ui_set_text_cursor(int32_t x, int32_t y, int32_t height);
 
 typedef struct ui_dialog ui_dialog_t;
 

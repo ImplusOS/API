@@ -1,6 +1,7 @@
 #include "X11Wire.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "Process.h"
@@ -21,20 +22,31 @@ extern uint64_t syscall3(uint64_t, uint64_t, uint64_t, uint64_t);
 
 #define OP_ChangeWindowAttributes 2
 #define OP_GetWindowAttributes    3
+#define OP_CreateWindow           1
 #define OP_MapWindow              8
 #define OP_ConfigureWindow       12
 #define OP_GetGeometry           14
 #define OP_QueryTree             15
 #define OP_InternAtom            16
 #define OP_ChangeProperty        18
+#define OP_DeleteProperty        19
 #define OP_GetProperty           20
+#define OP_SetSelectionOwner     22
+#define OP_ConvertSelection      24
 #define OP_SendEvent             25
 #define OP_SetInputFocus         42
 #define OP_GetInputFocus         43
 #define OP_QueryExtension        98
+#define OP_ChangeKeyboardMapping 100
 #define OP_KillClient           113
 
 #define XTEST_FakeInput 2
+#define XFIXES_QueryVersion         0
+#define XFIXES_SelectSelectionInput 2
+#define XFIXES_OWNER_CHANGED        1u
+#define X11_INPUT_ONLY_CLASS        2u
+#define X11_CW_EVENT_MASK           (1u << 11)
+#define X11_PROPERTY_CHUNK          65536u
 
 static void put16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static void put32(uint8_t *p, uint32_t v)
@@ -169,21 +181,28 @@ int32_t x11_next_event(x11_conn_t *c, uint8_t out[X11_EVENT_SIZE])
 static int32_t wait_reply(x11_conn_t *c, uint16_t seq, uint8_t *out,
                           uint32_t cap);
 
-static uint8_t query_extension(x11_conn_t *c, const char *name)
+bool x11_find_extension(x11_conn_t *c, const char *name, uint8_t *opcode,
+                        uint8_t *first_event)
 {
     uint32_t nlen = (uint32_t)strlen(name);
     uint8_t req[8 + 16];
-    if (nlen > 16u) return 0u;
+    if (nlen > 16u) return false;
     memset(req, 0, sizeof req);
     req[0] = OP_QueryExtension;
     put16(req + 4, (uint16_t)nlen);
     memcpy(req + 8, name, nlen);
     uint16_t seq = send_request(c, req, 8u + pad4(nlen));
     uint8_t rep[32];
-    if (wait_reply(c, seq, rep, sizeof rep) >= 32 && rep[8] != 0u) {
-        return rep[9];
-    }
-    return 0u;
+    if (wait_reply(c, seq, rep, sizeof rep) < 32 || rep[8] == 0u) return false;
+    *opcode = rep[9];
+    if (first_event != NULL) *first_event = rep[10];
+    return true;
+}
+
+static uint8_t query_extension(x11_conn_t *c, const char *name)
+{
+    uint8_t opcode = 0u;
+    return x11_find_extension(c, name, &opcode, NULL) ? opcode : 0u;
 }
 
 static int32_t wait_reply(x11_conn_t *c, uint16_t seq, uint8_t *out,
@@ -547,6 +566,22 @@ void x11_send_configure_notify(x11_conn_t *c, uint32_t window, int16_t x,
     send_event(c, window, X11_StructureNotifyMask, ev);
 }
 
+void x11_change_keyboard_mapping(x11_conn_t *c, uint8_t first_keycode,
+                                 const uint32_t *keysyms, uint8_t per_key,
+                                 uint8_t keys)
+{
+    uint8_t req[8 + 16 * 4];
+    const uint32_t count = (uint32_t)per_key * keys;
+    if (count == 0u || count > 16u) return;
+    memset(req, 0, sizeof req);
+    req[0] = OP_ChangeKeyboardMapping;
+    req[1] = keys;
+    req[4] = first_keycode;
+    req[5] = per_key;
+    for (uint32_t i = 0; i < count; ++i) put32(req + 8 + i * 4u, keysyms[i]);
+    (void)send_request(c, req, 8u + count * 4u);
+}
+
 void x11_fake_input(x11_conn_t *c, uint8_t type, uint8_t detail, int16_t x,
                     int16_t y)
 {
@@ -563,4 +598,160 @@ void x11_fake_input(x11_conn_t *c, uint8_t type, uint8_t detail, int16_t x,
     put16(req + 26, (uint16_t)y);
     req[35] = 0u;
     (void)send_request(c, req, sizeof req);
+}
+
+uint32_t x11_create_hidden_window(x11_conn_t *c, uint32_t event_mask)
+{
+    uint8_t req[36];
+    const uint32_t id = c->id_base | (++c->id_next & c->id_mask);
+    memset(req, 0, sizeof req);
+    req[0] = OP_CreateWindow;
+    put32(req + 4, id);
+    put32(req + 8, c->root);
+    put16(req + 16, 1u);
+    put16(req + 18, 1u);
+    put16(req + 22, X11_INPUT_ONLY_CLASS);
+    put32(req + 28, X11_CW_EVENT_MASK);
+    put32(req + 32, event_mask);
+    (void)send_request(c, req, sizeof req);
+    return id;
+}
+
+void x11_watch_selection(x11_conn_t *c, uint8_t xfixes_opcode, uint32_t window,
+                         uint32_t selection)
+{
+    uint8_t version[12];
+    memset(version, 0, sizeof version);
+    version[0] = xfixes_opcode;
+    version[1] = XFIXES_QueryVersion;
+    put32(version + 4, 1u);
+    const uint16_t seq = send_request(c, version, sizeof version);
+    if (wait_reply(c, seq, NULL, 0u) < 32) return;
+
+    uint8_t req[16];
+    memset(req, 0, sizeof req);
+    req[0] = xfixes_opcode;
+    req[1] = XFIXES_SelectSelectionInput;
+    put32(req + 4, window);
+    put32(req + 8, selection);
+    put32(req + 12, XFIXES_OWNER_CHANGED);
+    (void)send_request(c, req, sizeof req);
+}
+
+void x11_own_selection(x11_conn_t *c, uint32_t window, uint32_t selection)
+{
+    uint8_t req[16];
+    memset(req, 0, sizeof req);
+    req[0] = OP_SetSelectionOwner;
+    put32(req + 4, window);
+    put32(req + 8, selection);
+    (void)send_request(c, req, sizeof req);
+}
+
+void x11_convert_selection(x11_conn_t *c, uint32_t window, uint32_t selection,
+                           uint32_t target, uint32_t property, uint32_t time)
+{
+    uint8_t req[24];
+    memset(req, 0, sizeof req);
+    req[0] = OP_ConvertSelection;
+    put32(req + 4, window);
+    put32(req + 8, selection);
+    put32(req + 12, target);
+    put32(req + 16, property);
+    put32(req + 20, time);
+    (void)send_request(c, req, sizeof req);
+}
+
+void x11_send_selection_notify(x11_conn_t *c, uint32_t requestor, uint32_t selection,
+                               uint32_t target, uint32_t property, uint32_t time)
+{
+    uint8_t ev[32];
+    memset(ev, 0, sizeof ev);
+    ev[0] = X11_SelectionNotify;
+    put32(ev + 4, time);
+    put32(ev + 8, requestor);
+    put32(ev + 12, selection);
+    put32(ev + 16, target);
+    put32(ev + 20, property);
+    send_event(c, requestor, 0u, ev);
+}
+
+static void delete_property(x11_conn_t *c, uint32_t window, uint32_t property)
+{
+    uint8_t req[12];
+    memset(req, 0, sizeof req);
+    req[0] = OP_DeleteProperty;
+    put32(req + 4, window);
+    put32(req + 8, property);
+    (void)send_request(c, req, sizeof req);
+}
+
+uint8_t *x11_take_property(x11_conn_t *c, uint32_t window, uint32_t property,
+                           uint32_t limit, uint32_t *out_type, uint32_t *out_size)
+{
+    uint8_t *data = NULL;
+    uint8_t *reply = malloc(32u + X11_PROPERTY_CHUNK);
+    uint32_t size = 0u;
+    uint32_t left = 0u;
+    bool good = reply != NULL;
+    do {
+        uint8_t req[24];
+        memset(req, 0, sizeof req);
+        req[0] = OP_GetProperty;
+        put32(req + 4, window);
+        put32(req + 8, property);
+        put32(req + 16, size / 4u);
+        put32(req + 20, X11_PROPERTY_CHUNK / 4u);
+        const uint16_t seq = good ? send_request(c, req, sizeof req) : 0u;
+        if (!good || wait_reply(c, seq, reply, 32u + X11_PROPERTY_CHUNK) < 32) {
+            good = false;
+            break;
+        }
+        const uint32_t bytes = get32(reply + 16) * (reply[1] / 8u);
+        left = get32(reply + 12);
+        *out_type = get32(reply + 8);
+        uint8_t *more = size + bytes <= limit && bytes <= X11_PROPERTY_CHUNK
+                            ? realloc(data, (size_t)size + bytes + 1u) : NULL;
+        if (more == NULL) {
+            good = false;
+            break;
+        }
+        data = more;
+        memcpy(data + size, reply + 32, bytes);
+        size += bytes;
+        if (bytes == 0u) break;
+    } while (left != 0u);
+    free(reply);
+    delete_property(c, window, property);
+    if (!good) {
+        free(data);
+        return NULL;
+    }
+    data[size] = 0u;
+    *out_size = size;
+    return data;
+}
+
+void x11_set_property_bytes(x11_conn_t *c, uint32_t window, uint32_t property,
+                            uint32_t type, const uint8_t *data, uint32_t size)
+{
+    uint8_t *req = malloc(24u + X11_PROPERTY_CHUNK);
+    if (req == NULL) return;
+    uint32_t at = 0u;
+    do {
+        const uint32_t part = size - at < X11_PROPERTY_CHUNK ? size - at : X11_PROPERTY_CHUNK;
+        memset(req, 0, 24u);
+        req[0] = OP_ChangeProperty;
+        req[1] = at == 0u ? 0u : 2u;
+        put32(req + 4, window);
+        put32(req + 8, property);
+        put32(req + 12, type);
+        req[16] = 8u;
+        put32(req + 20, part);
+        memcpy(req + 24, data + at, part);
+        memset(req + 24 + part, 0, pad4(part) - part);
+        (void)send_request(c, req, 24u + pad4(part));
+        at += part;
+    } while (at < size);
+    free(req);
 }

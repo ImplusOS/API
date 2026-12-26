@@ -1,9 +1,13 @@
 #include "UI.h"
 
 #include "File.h"
+#include "Graphics.h"
 #include "Process.h"
 #include "Serial.h"
+#include "Language.h"
+#include "Settings.h"
 #include "Window.h"
+#include "WM_Protocol.h"
 
 #include "../../../Kernel/Source/Include/Kernel/KeyCodes.h"
 
@@ -53,11 +57,36 @@ static void *ui_realloc(void *p, size_t old_size, size_t new_size)
 
 static ui_app_t *g_ui;
 static bool      g_dirty = true;
+static bool      g_layout = true;
 static bool      g_running = true;
 
-#define UI_MAX_DIALOGS 4
+#define UI_SCALE_ONE     100
+#define UI_MAX_DIALOGS   4
 static ui_dialog_t       *g_dialogs[UI_MAX_DIALOGS];
 static ui_pointer_state_t g_app_pointer;
+static int32_t            g_scale = UI_SCALE_ONE;
+
+static int32_t to_pixels(int32_t v)
+{
+    const int32_t scaled = v * g_scale;
+    return scaled >= 0 ? scaled / UI_SCALE_ONE : -((UI_SCALE_ONE - 1 - scaled) / UI_SCALE_ONE);
+}
+
+static int32_t to_units(int32_t v) { return v * UI_SCALE_ONE / g_scale; }
+
+static float font_pixels(float px) { return px * (float)g_scale / (float)UI_SCALE_ONE; }
+
+static int32_t at_least_one(int32_t v) { return v > 0 ? v : 1; }
+
+static ui_canvas_t on_device(const ui_canvas_t *c)
+{
+    ui_canvas_t d = *c;
+    d.cx0 = to_pixels(c->cx0);
+    d.cy0 = to_pixels(c->cy0);
+    d.cx1 = to_pixels(c->cx1);
+    d.cy1 = to_pixels(c->cy1);
+    return d;
+}
 
 static uint8_t *read_file(const char *path, uint32_t max, uint32_t *out_size)
 {
@@ -318,48 +347,113 @@ static void icon(ui_canvas_t *c, int x, int y, int sz, ui_icon_t k, uint32_t col
     }
 }
 
+typedef struct { int x, y, w, h; } device_rect_t;
+
+static device_rect_t device_rect(const ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    device_rect_t r;
+    r.x = to_pixels(c->ox + x);
+    r.y = to_pixels(c->oy + y);
+    r.w = at_least_one(to_pixels(c->ox + x + w) - r.x);
+    r.h = at_least_one(to_pixels(c->oy + y + h) - r.y);
+    return r;
+}
+
 void ui_draw_fill(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t col)
 {
-    if (c && w > 0 && h > 0) fill(c, c->ox + x, c->oy + y, w, h, col);
+    if (!c || w <= 0 || h <= 0) return;
+    ui_canvas_t d = on_device(c);
+    const device_rect_t r = device_rect(c, x, y, w, h);
+    fill(&d, r.x, r.y, r.w, r.h, col);
 }
+
 void ui_draw_round(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
-                   int32_t r, uint32_t col)
+                   int32_t radius, uint32_t col)
 {
-    if (c) round_rect(c, c->ox + x, c->oy + y, w, h, r, col);
+    if (!c || w <= 0 || h <= 0) return;
+    ui_canvas_t d = on_device(c);
+    const device_rect_t r = device_rect(c, x, y, w, h);
+    round_rect(&d, r.x, r.y, r.w, r.h, to_pixels(radius), col);
 }
+
 void ui_draw_frame(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t col)
 {
-    if (c && w > 0 && h > 0) frame(c, c->ox + x, c->oy + y, w, h, col);
+    if (!c || w <= 0 || h <= 0) return;
+    ui_canvas_t d = on_device(c);
+    const device_rect_t r = device_rect(c, x, y, w, h);
+    frame(&d, r.x, r.y, r.w, r.h, col);
 }
+
 void ui_draw_line(ui_canvas_t *c, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
                   int32_t th, uint32_t col)
 {
-    if (c) line(c, c->ox + x0, c->oy + y0, c->ox + x1, c->oy + y1, th > 0 ? th : 1, col);
+    if (!c) return;
+    ui_canvas_t d = on_device(c);
+    line(&d, to_pixels(c->ox + x0), to_pixels(c->oy + y0), to_pixels(c->ox + x1),
+         to_pixels(c->oy + y1), at_least_one(to_pixels(th)), col);
 }
+
 void ui_draw_text(ui_canvas_t *c, int32_t x, int32_t y, const char *s, float px,
                   uint32_t col, int32_t clip_w)
 {
-    if (c) text(c, c->ox + x, c->oy + y, s, px, col, clip_w);
+    if (!c) return;
+    ui_canvas_t d = on_device(c);
+    text(&d, to_pixels(c->ox + x), to_pixels(c->oy + y), s, font_pixels(px), col,
+         to_pixels(clip_w));
 }
+
 void ui_draw_icon(ui_canvas_t *c, int32_t x, int32_t y, int32_t size, ui_icon_t k,
                   uint32_t col)
 {
-    if (c) icon(c, c->ox + x, c->oy + y, size, k, col);
+    if (!c) return;
+    ui_canvas_t d = on_device(c);
+    icon(&d, to_pixels(c->ox + x), to_pixels(c->oy + y), to_pixels(size), k, col);
 }
-int32_t ui_text_width(const char *s, float px) { return text_w_n(s, -1, px); }
+
+int32_t ui_text_width(const char *s, float px)
+{
+    const int32_t pixels = text_w_n(s, -1, font_pixels(px));
+    return (pixels * UI_SCALE_ONE + g_scale - 1) / g_scale;
+}
+
+static uint32_t mix(uint32_t a, uint32_t b, uint32_t weight)
+{
+    uint32_t out = 0u;
+    for (uint32_t shift = 0u; shift < 32u; shift += 8u) {
+        const uint32_t x = (a >> shift) & 0xFFu;
+        const uint32_t y = (b >> shift) & 0xFFu;
+        out |= ((x * (256u - weight) + y * weight) >> 8) << shift;
+    }
+    return out;
+}
+
+static uint32_t sample(const uint32_t *argb, int32_t stride, int32_t w, int32_t h,
+                       int64_t fx, int64_t fy)
+{
+    const int32_t x0 = (int32_t)(fx >> 8), y0 = (int32_t)(fy >> 8);
+    const int32_t x1 = x0 + 1 < w ? x0 + 1 : x0, y1 = y0 + 1 < h ? y0 + 1 : y0;
+    const uint32_t wx = (uint32_t)(fx & 0xFF), wy = (uint32_t)(fy & 0xFF);
+    const uint32_t *top = argb + (int64_t)y0 * stride, *bottom = argb + (int64_t)y1 * stride;
+    return mix(mix(top[x0], top[x1], wx), mix(bottom[x0], bottom[x1], wx), wy);
+}
 
 void ui_draw_image(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
                    const uint32_t *argb, int32_t stride)
 {
     if (!c || !argb || w <= 0 || h <= 0) return;
-    int x0 = c->ox + x, y0 = c->oy + y;
-    int i0 = x0 < c->cx0 ? c->cx0 - x0 : 0, j0 = y0 < c->cy0 ? c->cy0 - y0 : 0;
-    int i1 = x0 + w > c->cx1 ? c->cx1 - x0 : w, j1 = y0 + h > c->cy1 ? c->cy1 - y0 : h;
+    const ui_canvas_t d = on_device(c);
+    const device_rect_t r = device_rect(c, x, y, w, h);
+    const int i0 = r.x < d.cx0 ? d.cx0 - r.x : 0, j0 = r.y < d.cy0 ? d.cy0 - r.y : 0;
+    const int i1 = r.x + r.w > d.cx1 ? d.cx1 - r.x : r.w;
+    const int j1 = r.y + r.h > d.cy1 ? d.cy1 - r.y : r.h;
+    const bool same = r.w == w && r.h == h;
     for (int j = j0; j < j1; ++j) {
-        const uint32_t *src = argb + (int64_t)j * stride;
-        uint32_t *dst = &c->px[(y0 + j) * c->stride + x0];
+        uint32_t *dst = &d.px[(r.y + j) * d.stride + r.x];
+        const int64_t fy = r.h > 1 ? (int64_t)j * (h - 1) * 256 / (r.h - 1) : 0;
         for (int i = i0; i < i1; ++i) {
-            uint32_t s = src[i];
+            const int64_t fx = r.w > 1 ? (int64_t)i * (w - 1) * 256 / (r.w - 1) : 0;
+            const uint32_t s = same ? argb[(int64_t)j * stride + i]
+                                    : sample(argb, stride, w, h, fx, fy);
             if ((s >> 24) == 0xFFu) dst[i] = s;
             else if (s >> 24) dst[i] = blend(s, dst[i]);
         }
@@ -423,10 +517,61 @@ static ui_widget_t *hit(ui_widget_t *root, int x, int y)
     return NULL;
 }
 
+static void read_look(void)
+{
+    desktop_settings_t settings;
+    (void)settings_load(&settings);
+    g_scale = (int32_t)settings.scale;
+    language_set(settings.language);
+}
+
+uint32_t ui_scale(void) { return (uint32_t)g_scale; }
+
+void ui_set_text_cursor(int32_t x, int32_t y, int32_t height)
+{
+    if (g_ui)
+        window_set_text_cursor(g_ui->window, to_pixels(x), to_pixels(y),
+                               (uint32_t)to_pixels(height));
+}
+
+static void window_pixels(uint32_t *width, uint32_t *height)
+{
+    display_topology_t screen;
+    *width = (uint32_t)to_pixels((int32_t)*width);
+    *height = (uint32_t)to_pixels((int32_t)*height);
+    if (g_scale == UI_SCALE_ONE || display_get_topology(&screen) < 0) return;
+    const uint32_t most_w = screen.width * 19u / 20u;
+    const uint32_t most_h = screen.height * 17u / 20u;
+    if (most_w != 0u && *width > most_w) *width = most_w;
+    if (most_h != 0u && *height > most_h) *height = most_h;
+}
+
+static void change_scale(void)
+{
+    const int32_t before = g_scale;
+    uint32_t x, y, w, h;
+    read_look();
+    if (g_scale == before) return;
+    for (uint32_t i = 0; i <= UI_MAX_DIALOGS; ++i) {
+        ui_dialog_t *d = i < UI_MAX_DIALOGS ? g_dialogs[i] : NULL;
+        if (i < UI_MAX_DIALOGS && (!d || d->closed)) continue;
+        const uint32_t window = d ? d->window : g_ui->window;
+        if (window_get_content_rect(window, &x, &y, &w, &h) < 0) continue;
+        w = w * UI_SCALE_ONE / (uint32_t)before;
+        h = h * UI_SCALE_ONE / (uint32_t)before;
+        window_pixels(&w, &h);
+        window_set_rect(window, x, y, w, h);
+        if (d) d->need_layout = true;
+    }
+    g_layout = true;
+}
+
 ui_app_t *ui_create(uint32_t width, uint32_t height, const char *title)
 {
     if (g_ui) return g_ui;
     font_init();
+    read_look();
+    window_pixels(&width, &height);
     ui_app_t *app = calloc(1, sizeof(*app));
     if (!app) return NULL;
     app->window = window_create(width, height, title ? title : "App");
@@ -446,7 +591,7 @@ void ui_redraw(void) { g_dirty = true; }
 static void route_mouse(ui_widget_t *root, ui_pointer_state_t *ps,
                         const input_mouse_event_t *me)
 {
-    int mx = me->x, my = me->y;
+    int mx = to_units(me->x), my = to_units(me->y);
     uint8_t buttons = me->buttons & (INPUT_MOUSE_BTN_LEFT | INPUT_MOUSE_BTN_RIGHT |
                                      INPUT_MOUSE_BTN_MIDDLE);
     uint8_t down = (uint8_t)(buttons & ~ps->buttons_prev);
@@ -472,9 +617,12 @@ static void route_mouse(ui_widget_t *root, ui_pointer_state_t *ps,
 static void paint_window(uint32_t window, uint32_t *fb, uint32_t fb_w, uint32_t fb_h,
                          ui_widget_t *root)
 {
-    ui_canvas_t c = { (int32_t)fb_w, (int32_t)fb_h, fb, (int32_t)fb_w, 0, 0, 0, 0,
-                      (int32_t)fb_w, (int32_t)fb_h };
-    fill(&c, 0, 0, c.w, c.h, g_ui->theme.bg);
+    ui_canvas_t whole = { (int32_t)fb_w, (int32_t)fb_h, fb, (int32_t)fb_w, 0, 0, 0, 0,
+                          (int32_t)fb_w, (int32_t)fb_h };
+    fill(&whole, 0, 0, whole.w, whole.h, g_ui->theme.bg);
+    ui_canvas_t c = whole;
+    c.w = c.cx1 = to_units(whole.w);
+    c.h = c.cy1 = to_units(whole.h);
     paint(&c, root);
     window_damage(window, 0, 0, fb_w, fb_h);
 }
@@ -490,6 +638,7 @@ ui_dialog_t *ui_dialog_open(uint32_t width, uint32_t height, const char *title)
     if (slot == UI_MAX_DIALOGS) return NULL;
     ui_dialog_t *d = calloc(1, sizeof(*d));
     if (!d) return NULL;
+    window_pixels(&width, &height);
 
     d->window = window_create_ex(100, 100, width, height, app->theme.bg,
                                  title ? title : "");
@@ -566,7 +715,6 @@ _Noreturn void ui_run(void)
 {
     ui_app_t *app = g_ui;
     if (!app || !app->fb) process_exit(1);
-    bool need_layout = true;
 
     while (g_running) {
         reap_dialogs();
@@ -578,7 +726,7 @@ _Noreturn void ui_run(void)
             uint32_t bw = 0, bh = 0;
             uint32_t *fb = window_get_backing_store(app->window, &bw, &bh);
             if (fb) { app->fb = fb; app->fb_w = bw; app->fb_h = bh; }
-            need_layout = true;
+            g_layout = true;
         }
 
         for (uint32_t i = 0; i < UI_MAX_DIALOGS; ++i) {
@@ -621,15 +769,27 @@ _Noreturn void ui_run(void)
             if (app->on_key) (void)app->on_key(&ke);
         }
 
-        if (need_layout) {
-            layout(app->root, (int)app->fb_w, (int)app->fb_h);
-            need_layout = false;
+        char typed[WM_TEXT_INPUT_MAX + 1u];
+        while (window_input_text_poll(typed, sizeof(typed), &from) > 0) {
+            g_dirty = true;
+            if (from == app->window && app->on_text) app->on_text(typed);
+        }
+        if (window_settings_changed()) {
+            g_dirty = true;
+            theme_load_desktop(&app->theme);
+            change_scale();
+            if (app->on_settings) app->on_settings();
+        }
+
+        if (g_layout) {
+            layout(app->root, to_units((int32_t)app->fb_w), to_units((int32_t)app->fb_h));
+            g_layout = false;
             g_dirty = true;
         }
         for (uint32_t i = 0; i < UI_MAX_DIALOGS; ++i) {
             ui_dialog_t *d = g_dialogs[i];
             if (!d || d->closed || !d->need_layout) continue;
-            layout(d->root, (int)d->fb_w, (int)d->fb_h);
+            layout(d->root, to_units((int32_t)d->fb_w), to_units((int32_t)d->fb_h));
             d->need_layout = false;
             g_dirty = true;
         }

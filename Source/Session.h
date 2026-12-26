@@ -34,3 +34,7 @@ const char *const *session_profile_env(void);
 const char *const *session_tmp_env(void);
 
 uint32_t session_uid(void);
+
+bool session_runtime_path(const char *name, char *out, uint32_t cap);
+
+bool session_become_user(void);

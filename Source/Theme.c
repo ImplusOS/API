@@ -1,4 +1,5 @@
 #include "Theme.h"
+#include "Settings.h"
 
 #include "File.h"
 
@@ -133,6 +134,9 @@ void theme_get_desktop(uint32_t *accent, bool *dark)
     bool d = false;
     for (uint32_t i = 0u; i < sizeof(k_theme_paths) / sizeof(k_theme_paths[0]); ++i)
         (void)theme_read_file(k_theme_paths[i], &a, &d);
+    desktop_settings_t settings;
+    (void)settings_load(&settings);
+    if (settings.mode != SETTINGS_MODE_THEME) d = settings.mode == SETTINGS_MODE_DARK;
     if (accent) *accent = a;
     if (dark) *dark = d;
 }

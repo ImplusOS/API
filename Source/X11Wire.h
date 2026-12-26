@@ -19,6 +19,9 @@
 #define X11_ConfigureNotify  22
 #define X11_ConfigureRequest 23
 #define X11_PropertyNotify   28
+#define X11_SelectionClear   29
+#define X11_SelectionRequest 30
+#define X11_SelectionNotify  31
 #define X11_ClientMessage    33
 
 #define X11_StructureNotifyMask    (1u << 17)
@@ -39,6 +42,7 @@
 
 #define X11_ATOM_ATOM     4u
 #define X11_ATOM_CARDINAL 6u
+#define X11_ATOM_RESOURCE_MANAGER 23u
 #define X11_ATOM_STRING  31u
 #define X11_ATOM_WINDOW  33u
 #define X11_ATOM_WM_NAME 39u
@@ -83,6 +87,24 @@ int32_t x11_next_event(x11_conn_t *c, uint8_t out[X11_EVENT_SIZE]);
 
 int32_t x11_sync(x11_conn_t *c);
 
+bool x11_find_extension(x11_conn_t *c, const char *name, uint8_t *opcode,
+                        uint8_t *first_event);
+
+uint32_t x11_create_hidden_window(x11_conn_t *c, uint32_t event_mask);
+
+void x11_watch_selection(x11_conn_t *c, uint8_t xfixes_opcode, uint32_t window,
+                         uint32_t selection);
+void x11_own_selection(x11_conn_t *c, uint32_t window, uint32_t selection);
+void x11_convert_selection(x11_conn_t *c, uint32_t window, uint32_t selection,
+                           uint32_t target, uint32_t property, uint32_t time);
+void x11_send_selection_notify(x11_conn_t *c, uint32_t requestor, uint32_t selection,
+                               uint32_t target, uint32_t property, uint32_t time);
+
+uint8_t *x11_take_property(x11_conn_t *c, uint32_t window, uint32_t property,
+                           uint32_t limit, uint32_t *out_type, uint32_t *out_size);
+void x11_set_property_bytes(x11_conn_t *c, uint32_t window, uint32_t property,
+                            uint32_t type, const uint8_t *data, uint32_t size);
+
 uint32_t x11_intern_atom(x11_conn_t *c, const char *name, bool only_if_exists);
 
 int32_t x11_get_property(x11_conn_t *c, uint32_t window, uint32_t property,
@@ -114,5 +136,8 @@ void x11_send_client_message(x11_conn_t *c, uint32_t window, uint32_t type,
 void x11_send_configure_notify(x11_conn_t *c, uint32_t window, int16_t x,
                                int16_t y, uint16_t w, uint16_t h);
 
+void x11_change_keyboard_mapping(x11_conn_t *c, uint8_t first_keycode,
+                                 const uint32_t *keysyms, uint8_t per_key,
+                                 uint8_t keys);
 void x11_fake_input(x11_conn_t *c, uint8_t type, uint8_t detail, int16_t x,
                     int16_t y);

@@ -1,9 +1,11 @@
 #include <stdint.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "Session.h"
 #include "File.h"
+#include "Process.h"
 
 static bool session_read_value(const char *path, char *out, uint32_t cap)
 {
@@ -191,4 +193,16 @@ uint32_t session_uid(void)
 {
     session_t s;
     return session_get(&s) ? s.uid : 1000u;
+}
+
+bool session_runtime_path(const char *name, char *out, uint32_t cap)
+{
+    const int n = snprintf(out, cap, "%s/%u/%s", SESSION_RUNTIME_ROOT, (unsigned)session_uid(), name);
+    return n > 0 && (uint32_t)n < cap;
+}
+
+bool session_become_user(void)
+{
+    session_t s;
+    return session_get(&s) && s.uid != 0u && process_set_credentials(s.uid, s.gid) == 0;
 }

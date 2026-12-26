@@ -32,6 +32,13 @@ int32_t window_input_keyboard_poll(input_keyboard_event_t *out);
 int32_t window_input_mouse_poll(input_mouse_event_t *out);
 int32_t window_input_keyboard_poll_from(input_keyboard_event_t *out,
                                         window_id_t *out_wid);
+int32_t window_input_text_poll(char *out, uint32_t capacity,
+                               window_id_t *out_wid);
+
+bool window_settings_changed(void);
+
+void window_set_text_cursor(window_id_t wid, int32_t x, int32_t y,
+                            uint32_t height);
 int32_t window_input_mouse_poll_from(input_mouse_event_t *out,
                                      window_id_t *out_wid);
 

@@ -11,15 +11,19 @@
 #include "Memory.h"
 #include "Process.h"
 #include "Serial.h"
+#include "Settings.h"
 #include "Socket.h"
 #include "Window.h"
+#include "WM_Protocol.h"
 #include "X11Wire.h"
+#include "XClipboard.h"
 
+#define X_UNSCALED_DPI 96u
 #define XORG_PATH "/usr/bin/Xorg"
 
 #define XORG_ARGS_FMT ":%u -config /etc/X11/xorg.conf -nolisten tcp " \
                       "-novtswitch -keeptty +iglx -dumbSched -ac "  \
-                      "-logfile /dev/tty"
+                      "-logfile /dev/console"
 
 #define XSESSION_MAX_DISPLAYS 8u
 
@@ -231,6 +235,31 @@ static void xsession_free_screen(void)
     }
 }
 
+static void apply_keyboard_layout(void)
+{
+    desktop_settings_t settings;
+    (void)settings_load(&settings);
+    uint32_t count = 0u;
+    const keymap_difference_t *keys = keymap_differences(settings.keyboard, &count);
+    for (uint32_t i = 0u; i < count; ++i) {
+        const uint32_t syms[2] = { (uint8_t)keys[i].plain, (uint8_t)keys[i].shifted };
+        x11_change_keyboard_mapping(&g_x, (uint8_t)(keys[i].evdev_code + 8u),
+                                    syms, 2u, 1u);
+    }
+}
+
+static void publish_scale(void)
+{
+    desktop_settings_t settings;
+    char text[64];
+    (void)settings_load(&settings);
+    if (settings.scale == SETTINGS_SCALE_MIN) return;
+    const int n = snprintf(text, sizeof(text), "Xft.dpi:\t%u\n",
+                           (unsigned)(X_UNSCALED_DPI * settings.scale / 100u));
+    x11_set_property_bytes(&g_x, g_x.root, X11_ATOM_RESOURCE_MANAGER, X11_ATOM_STRING,
+                           (const uint8_t *)text, (uint32_t)n);
+}
+
 int32_t xsession_open(xsession_t *session, const char *title,
                       uint32_t width, uint32_t height)
 {
@@ -303,6 +332,9 @@ int32_t xsession_open(xsession_t *session, const char *title,
     if (x11_sync(&g_x) != 0) {
         serial_write_string("[xsession] another window manager owns the server\n");
     }
+    apply_keyboard_layout();
+    publish_scale();
+    xclipboard_open(&g_x);
     A_WM_PROTOCOLS     = x11_intern_atom(&g_x, "WM_PROTOCOLS", false);
     A_WM_DELETE_WINDOW = x11_intern_atom(&g_x, "WM_DELETE_WINDOW", false);
     A_WM_STATE         = x11_intern_atom(&g_x, "WM_STATE", false);
@@ -846,11 +878,62 @@ static uint16_t xsession_linux_keycode(uint16_t keycode)
     }
 }
 
+#define XS_TEXT_KEY_FIRST 203u
+#define XS_TEXT_KEYS      48u
+
+static uint32_t g_text_keys[XS_TEXT_KEYS];
+static uint32_t g_text_key_next;
+
+static uint8_t text_key_for(uint32_t codepoint, bool *changed)
+{
+    for (uint32_t i = 0u; i < XS_TEXT_KEYS; ++i) {
+        if (g_text_keys[i] == codepoint) return (uint8_t)(XS_TEXT_KEY_FIRST + i);
+    }
+    const uint32_t slot = g_text_key_next;
+    g_text_key_next = (g_text_key_next + 1u) % XS_TEXT_KEYS;
+    g_text_keys[slot] = codepoint;
+    const uint32_t sym = keymap_keysym(codepoint);
+    const uint32_t syms[2] = { sym, sym };
+    x11_change_keyboard_mapping(&g_x, (uint8_t)(XS_TEXT_KEY_FIRST + slot),
+                                syms, 2u, 1u);
+    *changed = true;
+    return (uint8_t)(XS_TEXT_KEY_FIRST + slot);
+}
+
+static void type_text(const char *text)
+{
+    while (*text != '\0') {
+        uint8_t keys[XS_TEXT_KEYS / 2u];
+        uint32_t count = 0u;
+        bool changed = false;
+        while (*text != '\0' && count < sizeof(keys)) {
+            const uint32_t codepoint = keymap_next_codepoint(&text);
+            if (codepoint != 0u) keys[count++] = text_key_for(codepoint, &changed);
+        }
+        if (changed) (void)x11_sync(&g_x);
+        for (uint32_t i = 0u; i < count; ++i) {
+            x11_fake_input(&g_x, X11_KeyPress, keys[i], 0, 0);
+            x11_fake_input(&g_x, X11_KeyRelease, keys[i], 0, 0);
+        }
+    }
+}
+
 static bool forward_input(void)
 {
     bool forwarded = false;
     input_keyboard_event_t key;
     window_id_t wid = 0u;
+
+    char text[WM_TEXT_INPUT_MAX + 1u];
+    while (window_input_text_poll(text, sizeof(text), &wid) > 0) {
+        forwarded = true;
+        xs_win_t *w = win_by_wid(wid);
+        if (w == NULL) continue;
+        x_focus(w);
+        type_text(text);
+    }
+    if (window_settings_changed()) apply_keyboard_layout();
+
     while (window_input_keyboard_poll_from(&key, &wid) > 0) {
         forwarded = true;
         xs_win_t *w = win_by_wid(wid);
@@ -1010,9 +1093,10 @@ int32_t xsession_run_env(xsession_t *session, const char *path, const char *args
         bool did_work = false;
         uint8_t ev[X11_EVENT_SIZE];
         while (x11_next_event(&g_x, ev) > 0) {
-            handle_x_event(ev);
+            if (!xclipboard_event(&g_x, ev)) handle_x_event(ev);
             did_work = true;
         }
+        xclipboard_poll(&g_x, get_uptime_ms());
         if (forward_input()) did_work = true;
         if (handle_window_requests()) did_work = true;
         if (display_kms_mirror_take_dirty()) {
@@ -1070,6 +1154,7 @@ static void xsession_end_client_sessions(void)
 
 void xsession_close(xsession_t *session)
 {
+    if (g_x_connected) xclipboard_close();
     for (uint32_t i = 0; i < XS_MAX_WINDOWS; ++i) {
         if (g_wins[i].used) win_forget(&g_wins[i]);
     }
