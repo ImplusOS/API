@@ -31,6 +31,7 @@ typedef enum {
     BROKER_FIREWALL_FORGET,
     BROKER_VOLUME_CHECK,
     BROKER_REMOTE_LOGIN,
+    BROKER_VOLUME_UNLOCK,
 } broker_operation_t;
 
 typedef enum {
@@ -41,6 +42,8 @@ typedef enum {
     BROKER_FILES_LEFT,
     BROKER_BUSY,
     BROKER_REPAIRED,
+    BROKER_WRONG_KEY,
+    BROKER_UNSUPPORTED,
     BROKER_WORKING,
     BROKER_UNREACHABLE,
 } broker_result_t;
@@ -72,6 +75,7 @@ typedef struct {
     uint64_t           megabytes;
     const char        *fs_type;
     const char        *label;
+    const char        *passphrase;
 } broker_storage_t;
 
 broker_result_t broker_switch_firewall(const char *own_password, bool on);

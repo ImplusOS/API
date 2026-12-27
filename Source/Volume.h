@@ -17,6 +17,10 @@
 #define VOLUME_FLAG_WHOLE_DISK    (1u << 5)
 #define VOLUME_FLAG_CAN_MOUNT     (1u << 6)
 #define VOLUME_FLAG_FOREIGN       (1u << 7)
+#define VOLUME_FLAG_UNLOCKED      (1u << 8)
+#define VOLUME_FLAG_ENCRYPTED     (1u << 9)
+#define VOLUME_ENCRYPTED          "luks"
+#define VOLUME_KEY_MAX            64u
 
 typedef struct {
     uint32_t id;
@@ -33,8 +37,20 @@ typedef struct {
 } volume_info_t;
 _Static_assert(sizeof(volume_info_t) == 160u, "volume_info_t must match the kernel's");
 
+typedef struct {
+    uint64_t offset_bytes;
+    uint64_t length_bytes;
+    uint32_t unit_bytes;
+    uint32_t key_bytes;
+    uint8_t  key[VOLUME_KEY_MAX];
+} volume_key_t;
+_Static_assert(sizeof(volume_key_t) == 88u, "volume_key_t must match the kernel's");
+
 int32_t volume_list(volume_info_t *out, uint32_t max);
 int32_t volume_mount(uint32_t id);
 int32_t volume_unmount(uint32_t id);
+int32_t volume_unlock(uint32_t id, const volume_key_t *key);
+int32_t volume_lock(uint32_t id);
+int32_t volume_enclosing(uint32_t id);
 int32_t volume_format(uint32_t id, const char *fs_type, const char *label);
 int32_t volume_rescan(uint32_t mount_new);

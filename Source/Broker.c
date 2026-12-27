@@ -179,6 +179,11 @@ int32_t broker_begin_storage(const char *own_password, const broker_storage_t *c
         return -1;
     }
     if (!put(request.fs_type, sizeof(request.fs_type), change->fs_type) ||
-        !put(request.label, sizeof(request.label), change->label)) return -1;
+        !put(request.label, sizeof(request.label), change->label) ||
+        (change->passphrase != NULL &&
+         !put(request.new_password, sizeof(request.new_password), change->passphrase))) {
+        memset(&request, 0, sizeof(request));
+        return -1;
+    }
     return begin(&request);
 }
