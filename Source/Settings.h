@@ -22,6 +22,12 @@ typedef enum {
     SETTINGS_LANGUAGE_ENGLISH,
 } settings_language_t;
 
+typedef enum {
+    SETTINGS_POWER_BUTTON_OFF = 0,
+    SETTINGS_POWER_BUTTON_SLEEP,
+    SETTINGS_POWER_BUTTON_NOTHING,
+} settings_power_button_t;
+
 typedef struct {
     uint32_t volume;
     bool     muted;
@@ -36,6 +42,8 @@ typedef struct {
     settings_language_t language;
     bool     reduce_motion;
     bool     sticky_keys;
+    uint32_t display_off_minutes;
+    settings_power_button_t power_button;
 } desktop_settings_t;
 
 void settings_defaults(desktop_settings_t *out);

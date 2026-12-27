@@ -299,7 +299,7 @@ static const char *const k_icon_file[UI_ICON_COUNT] = {
     [UI_ICON_OPEN_EXTERNAL] = "open_in_new", [UI_ICON_ARCHIVE] = "folder_zip",
     [UI_ICON_LINK]     = "link",         [UI_ICON_TERMINAL] = "terminal",
     [UI_ICON_INFO]     = "info",         [UI_ICON_WARNING]  = "warning",
-    [UI_ICON_ERROR]    = "error",
+    [UI_ICON_ERROR]    = "error",        [UI_ICON_POWER]    = "power_settings_new",
 };
 
 static struct { uint8_t *alpha; int w, h; bool tried; } g_icons[UI_ICON_COUNT];

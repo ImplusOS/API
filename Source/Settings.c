@@ -69,6 +69,12 @@ static void apply_line(desktop_settings_t *s, const char *key, const char *value
         snprintf(s->wallpaper, sizeof(s->wallpaper), "%s", value);
     } else if (strcmp(key, "lock_after_minutes") == 0) {
         s->lock_after_minutes = number_in(value, 240u, 0u);
+    } else if (strcmp(key, "display_off_minutes") == 0) {
+        s->display_off_minutes = number_in(value, 240u, 0u);
+    } else if (strcmp(key, "power_button") == 0) {
+        s->power_button = strcmp(value, "sleep") == 0   ? SETTINGS_POWER_BUTTON_SLEEP
+                        : strcmp(value, "nothing") == 0 ? SETTINGS_POWER_BUTTON_NOTHING
+                                                        : SETTINGS_POWER_BUTTON_OFF;
     } else if (strcmp(key, "scale") == 0) {
         const uint32_t scale = number_in(value, SETTINGS_SCALE_MAX, SETTINGS_SCALE_MIN);
         s->scale = scale < SETTINGS_SCALE_MIN ? SETTINGS_SCALE_MIN : scale;
@@ -182,11 +188,13 @@ bool settings_save(const desktop_settings_t *s)
     (void)settings_save_machine(s);
     const int own = snprintf(text + shared, sizeof(text) - (size_t)shared,
         "mode=%s\nvolume=%u\nmuted=%u\nime=%u\nwallpaper=%s\nlock_after_minutes=%u\n"
-        "reduce_motion=%u\nsticky_keys=%u\n",
+        "reduce_motion=%u\nsticky_keys=%u\ndisplay_off_minutes=%u\npower_button=%s\n",
         s->mode == SETTINGS_MODE_DARK ? "dark" : s->mode == SETTINGS_MODE_LIGHT ? "light" : "theme",
         (unsigned)s->volume, s->muted ? 1u : 0u, s->ime_on ? 1u : 0u,
         s->wallpaper, (unsigned)s->lock_after_minutes, s->reduce_motion ? 1u : 0u,
-        s->sticky_keys ? 1u : 0u);
+        s->sticky_keys ? 1u : 0u, (unsigned)s->display_off_minutes,
+        s->power_button == SETTINGS_POWER_BUTTON_SLEEP     ? "sleep"
+        : s->power_button == SETTINGS_POWER_BUTTON_NOTHING ? "nothing" : "off");
     if (own <= 0 || (uint32_t)(shared + own) >= sizeof(text)) return false;
     return write_settings(path, text, shared + own);
 }
