@@ -20,6 +20,10 @@
 #define VOLUME_FLAG_UNLOCKED      (1u << 8)
 #define VOLUME_FLAG_ENCRYPTED     (1u << 9)
 #define VOLUME_FLAG_NEEDS_KEY     (1u << 10)
+#define VOLUME_FLAG_CAN_SNAPSHOT  (1u << 11)
+#define VOLUME_FLAG_SNAPSHOT      (1u << 12)
+#define VOLUME_FLAG_SPOILED       (1u << 13)
+#define VOLUME_WITH_SNAPSHOTS     "ext4-snapshots"
 #define VOLUME_ENCRYPTED          "luks"
 #define VOLUME_BITLOCKER          "bitlocker"
 #define VOLUME_KEY_MAX            64u
@@ -66,5 +70,10 @@ int32_t volume_unlock(uint32_t id, const volume_key_t *key);
 int32_t volume_lock(uint32_t id);
 int32_t volume_enclosing(uint32_t id);
 int32_t volume_make_root(uint32_t id);
+int32_t volume_snapshot(uint32_t id, const char *name);
+int32_t volume_snapshot_remove(uint32_t id);
+int32_t volume_snapshot_restore(uint32_t id);
+int32_t volume_snapshot_origin(uint32_t id);
+int32_t volume_make_group(uint32_t id, uint32_t kept_percent);
 int32_t volume_format(uint32_t id, const char *fs_type, const char *label);
 int32_t volume_rescan(uint32_t mount_new);
