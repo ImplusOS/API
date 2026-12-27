@@ -155,6 +155,19 @@ broker_result_t broker_switch_remote_login(const char *own_password, bool on)
     return ask_switch(BROKER_REMOTE_LOGIN, own_password, on);
 }
 
+broker_result_t broker_switch_file_share(const char *own_password, const char *share_password)
+{
+    broker_request_t request = {.operation = BROKER_FILE_SHARE};
+    if (!put(request.own_password, sizeof(request.own_password), own_password)) {
+        return BROKER_WRONG_PASSWORD;
+    }
+    if (!put(request.new_password, sizeof(request.new_password), share_password)) {
+        memset(&request, 0, sizeof(request));
+        return BROKER_FAILED;
+    }
+    return ask(&request);
+}
+
 broker_result_t broker_change_port(const char *own_password, uint8_t protocol, uint16_t port,
                                    bool allow)
 {

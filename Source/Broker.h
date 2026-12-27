@@ -5,6 +5,8 @@
 
 #define BROKER_SOCKET     "/run/session.broker"
 #define REMOTE_LOGIN_FLAG "/home/.remote-login"
+#define FILE_SHARE_FOLDER "/home/.file-share"
+#define FILE_SHARE_USERS  FILE_SHARE_FOLDER "/users"
 #define BROKER_NAME_MAX   33u
 #define BROKER_SECRET_MAX 128u
 #define BROKER_TEXT_MAX   512u
@@ -41,6 +43,7 @@ typedef enum {
     BROKER_SNAPSHOT_ADD,
     BROKER_SNAPSHOT_REMOVE,
     BROKER_SNAPSHOT_RESTORE,
+    BROKER_FILE_SHARE,
 } broker_operation_t;
 
 typedef enum {
@@ -94,6 +97,7 @@ typedef struct {
 broker_result_t broker_switch_firewall(const char *own_password, bool on);
 broker_result_t broker_switch_sharing(const char *own_password, bool on);
 broker_result_t broker_switch_remote_login(const char *own_password, bool on);
+broker_result_t broker_switch_file_share(const char *own_password, const char *share_password);
 broker_result_t broker_change_port(const char *own_password, uint8_t protocol, uint16_t port,
                                    bool allow);
 broker_result_t broker_mount_volume(uint32_t id);
