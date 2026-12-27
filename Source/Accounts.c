@@ -51,6 +51,7 @@ static char *read_text(const char *path, uint32_t max_bytes, uint32_t *len_out)
 #define MODE_SHARED_DIR   01777u
 #define SHARED_VAR_TMP    "/var/tmp"
 #define SHARED_LOCKS      "/run/lock"
+#define SHARED_X_SOCKETS  "/tmp/.X11-unix"
 
 static bool write_text_as(const char *path, const char *text, size_t len, bool secret)
 {
@@ -378,6 +379,19 @@ bool accounts_remove(const char *name)
            db_replace(name, REMOVED_RECORD);
 }
 
+static const char *const k_shared_folders[] = {
+    "/tmp", "/dev/shm", SHARED_VAR_TMP, SHARED_LOCKS, SHARED_X_SOCKETS,
+};
+
+static bool is_shared_folder(const char *path)
+{
+    for (size_t i = 0; i < sizeof(k_shared_folders) / sizeof(k_shared_folders[0]); ++i)
+        if (strcmp(path, k_shared_folders[i]) == 0) return true;
+    return false;
+}
+
+static bool remove_contents(char *path, size_t cap, uint32_t depth);
+
 static bool remove_tree(char *path, size_t cap, uint32_t depth)
 {
     file_info_t info;
@@ -388,7 +402,12 @@ static bool remove_tree(char *path, size_t cap, uint32_t depth)
     memset(&st, 0, sizeof(st));
     if (link || file_stat(path, &st) < 0 || !st.is_dir) return file_unlink(path) == 0;
     if (depth >= TREE_DEPTH_MAX) return false;
+    const bool ok = remove_contents(path, cap, depth);
+    return file_unlink(path) == 0 && ok;
+}
 
+static bool remove_contents(char *path, size_t cap, uint32_t depth)
+{
     const size_t len = strlen(path);
     bool ok = true;
     bool removed = true;
@@ -404,13 +423,14 @@ static bool remove_tree(char *path, size_t cap, uint32_t depth)
                 ok = false;
                 continue;
             }
+            if (is_shared_folder(path)) continue;
             removed = remove_tree(path, cap, depth + 1u);
             ok = ok && removed;
         }
         path[len] = '\0';
         (void)file_closedir(dir);
     }
-    return file_unlink(path) == 0 && ok;
+    return ok;
 }
 
 bool accounts_remove_files(const char *name)
@@ -512,6 +532,22 @@ static void write_etc(const char *path, bool passwd,
     free(old);
 }
 
+void accounts_choose_session(uint32_t uid)
+{
+    char text[16];
+    snprintf(text, sizeof(text), "%u", (unsigned)uid);
+    write_value(SESSION_CURRENT_FILE, text);
+}
+
+uint32_t accounts_signed_in(void)
+{
+    account_t list[ACCOUNTS_MAX];
+    const uint32_t count = accounts_list(list, ACCOUNTS_MAX);
+    uint32_t found = 0u;
+    for (uint32_t i = 0u; i < count; ++i) found += session_exists(list[i].uid) ? 1u : 0u;
+    return found;
+}
+
 void accounts_begin_session(const account_t *account,
                             const account_t *list, uint32_t count)
 {
@@ -523,13 +559,13 @@ void accounts_begin_session(const account_t *account,
     write_etc("/etc/passwd", true, list, count);
     write_etc("/etc/group", false, list, count);
 
-    char uid[16];
-    snprintf(uid, sizeof(uid), "%u", account->uid);
     (void)session_make_dirs("/run");
-
-    write_value(SESSION_USER_FILE, account->name);
-    write_value(SESSION_UID_FILE, uid);
-    write_value(SESSION_HOME_FILE, home);
+    char path[SESSION_PATH_MAX];
+    session_file(account->uid, "user", path, sizeof(path));
+    write_value(path, account->name);
+    session_file(account->uid, "home", path, sizeof(path));
+    write_value(path, home);
+    accounts_choose_session(account->uid);
 
     char runtime[SESSION_PATH_MAX];
     n = snprintf(runtime, sizeof(runtime), "%s/%u", SESSION_RUNTIME_ROOT, account->uid);
@@ -539,7 +575,7 @@ void accounts_begin_session(const account_t *account,
 
 static void open_shared_folders(void)
 {
-    static const char *const shared[] = {SHARED_VAR_TMP, SHARED_LOCKS};
+    static const char *const shared[] = {SHARED_VAR_TMP, SHARED_LOCKS, SHARED_X_SOCKETS};
     for (size_t i = 0; i < sizeof(shared) / sizeof(shared[0]); ++i)
         if (session_make_dirs(shared[i]))
             (void)file_set_owner(shared[i], 0u, 0u, MODE_SHARED_DIR);
@@ -547,18 +583,23 @@ static void open_shared_folders(void)
 
 void accounts_end_session(const account_t *account)
 {
-    (void)file_unlink(SESSION_USER_FILE);
-    (void)file_unlink(SESSION_UID_FILE);
-    (void)file_unlink(SESSION_HOME_FILE);
-    char runtime[SESSION_PATH_MAX * 4u];
-    snprintf(runtime, sizeof(runtime), "%s/%u", SESSION_RUNTIME_ROOT, account->uid);
-    (void)remove_tree(runtime, sizeof(runtime), 0u);
-    static const char *const shared[] = {"/tmp", "/dev/shm", SHARED_VAR_TMP};
-    for (size_t i = 0; i < sizeof(shared) / sizeof(shared[0]); ++i) {
-        snprintf(runtime, sizeof(runtime), "%s", shared[i]);
-        (void)remove_tree(runtime, sizeof(runtime), 0u);
+    char path[SESSION_PATH_MAX * 4u];
+    session_file(account->uid, "user", path, sizeof(path));
+    (void)file_unlink(path);
+    session_file(account->uid, "home", path, sizeof(path));
+    (void)file_unlink(path);
+    if (accounts_signed_in() == 0u) (void)file_unlink(SESSION_CURRENT_FILE);
+    snprintf(path, sizeof(path), "%s/%u", SESSION_RUNTIME_ROOT, account->uid);
+    (void)remove_tree(path, sizeof(path), 0u);
+}
+
+void accounts_clean_shared_folders(void)
+{
+    char path[SESSION_PATH_MAX * 4u];
+    for (size_t i = 0; i < sizeof(k_shared_folders) / sizeof(k_shared_folders[0]); ++i) {
+        snprintf(path, sizeof(path), "%s", k_shared_folders[i]);
+        (void)remove_contents(path, sizeof(path), 0u);
     }
-    open_shared_folders();
 }
 
 void accounts_protect_files(void)

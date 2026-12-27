@@ -26,6 +26,12 @@ void accounts_publish(void);
 
 void accounts_end_session(const account_t *account);
 
+void accounts_choose_session(uint32_t uid);
+
+uint32_t accounts_signed_in(void);
+
+void accounts_clean_shared_folders(void);
+
 const char *accounts_check_name(const char *name,
                                 const account_t *list, uint32_t count);
 

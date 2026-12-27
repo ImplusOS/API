@@ -35,31 +35,57 @@ static bool session_read_value(const char *path, char *out, uint32_t cap)
     return len > 0u;
 }
 
+static uint32_t session_parse_uid(const char *text)
+{
+    uint32_t uid = 0u;
+    for (uint32_t i = 0; text[i] != '\0'; ++i) {
+        if (text[i] < '0' || text[i] > '9' || uid > 100000000u) return 0u;
+        uid = uid * 10u + (uint32_t)(text[i] - '0');
+    }
+    return uid;
+}
+
+static uint32_t session_own_uid(void)
+{
+    char text[16];
+    const uint32_t uid = process_get_uid(0);
+    if (uid != 0u) return uid;
+    return session_read_value(SESSION_CURRENT_FILE, text, sizeof(text)) ? session_parse_uid(text)
+                                                                        : 0u;
+}
+
+void session_file(uint32_t uid, const char *what, char *out, uint32_t cap)
+{
+    snprintf(out, cap, SESSION_FILE_PREFIX "%u.%s", (unsigned)uid, what);
+}
+
+bool session_exists(uint32_t uid)
+{
+    char path[SESSION_PATH_MAX];
+    file_stat_t st;
+    memset(&st, 0, sizeof(st));
+    session_file(uid, "user", path, sizeof(path));
+    return file_stat(path, &st) == 0 && st.exists != 0u;
+}
+
 bool session_get(session_t *out)
 {
     if (out == NULL) {
         return false;
     }
     memset(out, 0, sizeof(*out));
-    char uid_text[16];
-    if (!session_read_value(SESSION_USER_FILE, out->user, sizeof(out->user)) ||
-        !session_read_value(SESSION_HOME_FILE, out->home, sizeof(out->home)) ||
-        out->home[0] != '/') {
+    const uint32_t uid = session_own_uid();
+    char user_file[SESSION_PATH_MAX];
+    char home_file[SESSION_PATH_MAX];
+    session_file(uid, "user", user_file, sizeof(user_file));
+    session_file(uid, "home", home_file, sizeof(home_file));
+    if (uid == 0u || !session_read_value(user_file, out->user, sizeof(out->user)) ||
+        !session_read_value(home_file, out->home, sizeof(out->home)) || out->home[0] != '/') {
         memset(out, 0, sizeof(*out));
         return false;
     }
-    uint32_t uid = 0u;
-    bool digits = session_read_value(SESSION_UID_FILE, uid_text, sizeof(uid_text));
-    for (uint32_t i = 0; digits && uid_text[i] != '\0'; ++i) {
-        if (uid_text[i] < '0' || uid_text[i] > '9' || uid > 100000000u) {
-            digits = false;
-            break;
-        }
-        uid = uid * 10u + (uint32_t)(uid_text[i] - '0');
-    }
-
-    out->uid = digits ? uid : 1000u;
-    out->gid = out->uid;
+    out->uid = uid;
+    out->gid = uid;
     return true;
 }
 
@@ -146,30 +172,38 @@ bool session_dir_takes_links(const char *dir)
     return (info.flags & FILE_INFO_LINKS) != 0u;
 }
 
+const char *session_tmp_home(void)
+{
+    static char home[64];
+    session_t s;
+    if (!session_get(&s)) return "/tmp";
+    snprintf(home, sizeof(home), "/tmp/home-%u", (unsigned)s.uid);
+    return session_make_dirs(home) ? home : "/tmp";
+}
+
 const char *const *session_tmp_env(void)
 {
-
-    static const char *const tmp_env_nobody[] = {
-        "HOME=/tmp",
-        "USER=implus",
-        "LOGNAME=implus",
-        "XDG_CACHE_HOME=/tmp/.cache",
-        "XDG_CONFIG_HOME=/tmp/.config",
-        "XDG_DATA_HOME=/tmp/.local/share",
-        "XDG_STATE_HOME=/tmp/.local/state",
-        NULL,
+    static const char *const names[] = {
+        "HOME=", "XDG_CACHE_HOME=", "XDG_CONFIG_HOME=", "XDG_DATA_HOME=", "XDG_STATE_HOME=",
     };
-
-    static const char *const tmp_env_user[] = {
-        "HOME=/tmp",
-        "XDG_CACHE_HOME=/tmp/.cache",
-        "XDG_CONFIG_HOME=/tmp/.config",
-        "XDG_DATA_HOME=/tmp/.local/share",
-        "XDG_STATE_HOME=/tmp/.local/state",
-        NULL,
+    static const char *const folders[] = {
+        "", "/.cache", "/.config", "/.local/share", "/.local/state",
     };
+    static char values[sizeof(names) / sizeof(names[0])][96];
+    static const char *env[sizeof(names) / sizeof(names[0]) + 3u];
+    const char *home = session_tmp_home();
+    size_t count = 0u;
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        snprintf(values[i], sizeof(values[i]), "%s%s%s", names[i], home, folders[i]);
+        env[count++] = values[i];
+    }
     session_t s;
-    return session_get(&s) ? tmp_env_user : tmp_env_nobody;
+    if (!session_get(&s)) {
+        env[count++] = "USER=implus";
+        env[count++] = "LOGNAME=implus";
+    }
+    env[count] = NULL;
+    return env;
 }
 
 const char *const *session_profile_env(void)

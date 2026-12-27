@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "LinuxEnv.h"
@@ -254,6 +255,9 @@ int32_t linux_env_add_session(linux_env_t *env)
         return 0;
     }
     int32_t added = 0;
+    char runtime[SESSION_PATH_MAX];
+    snprintf(runtime, sizeof(runtime), "%s/%u", SESSION_RUNTIME_ROOT, (unsigned)s.uid);
+    added += linux_env_add_joined(env, "XDG_RUNTIME_DIR", runtime, NULL);
     added += linux_env_add_joined(env, "HOME", s.home, NULL);
     added += linux_env_add_joined(env, "USER", s.user, NULL);
     added += linux_env_add_joined(env, "LOGNAME", s.user, NULL);

@@ -18,6 +18,7 @@ int32_t process_spawn_with_stdio(const char *path, const char *argument,
                                  const int32_t stdio[3]);
 
 int32_t process_set_credentials(uint32_t uid, uint32_t gid);
+uint32_t process_get_uid(int32_t pid);
 int32_t process_get_launch_argument(char *buffer, uint32_t capacity);
 int32_t process_waitpid(int32_t pid, int32_t *status_out, int32_t options);
 int32_t process_getppid(void);

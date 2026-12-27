@@ -3,9 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define SESSION_USER_FILE "/run/session.user"
-#define SESSION_UID_FILE  "/run/session.uid"
-#define SESSION_HOME_FILE "/run/session.home"
+#define SESSION_CURRENT_FILE "/run/session.current"
+#define SESSION_FILE_PREFIX  "/run/session."
 
 #define SESSION_HOME_ROOT "/home"
 
@@ -23,6 +22,10 @@ typedef struct {
 
 bool session_get(session_t *out);
 
+bool session_exists(uint32_t uid);
+
+void session_file(uint32_t uid, const char *what, char *out, uint32_t cap);
+
 bool session_make_dirs(const char *path);
 
 bool session_user_dir(const char *sub, char *out, uint32_t cap);
@@ -32,6 +35,8 @@ bool session_dir_takes_links(const char *dir);
 const char *const *session_profile_env(void);
 
 const char *const *session_tmp_env(void);
+
+const char *session_tmp_home(void);
 
 uint32_t session_uid(void);
 

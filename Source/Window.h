@@ -26,6 +26,12 @@ void window_set_system(window_id_t wid, bool is_system);
 int32_t window_set_title(window_id_t wid, const char *title);
 int32_t window_set_surface_opaque(window_id_t wid, bool opaque);
 int32_t window_get_wm_pid(void);
+
+#define DESKTOP_NONE (-1)
+
+int32_t desktop_show(int32_t pid);
+int32_t desktop_shown(void);
+void display_release_framebuffer(void);
 int32_t window_register_service(void);
 
 int32_t window_input_keyboard_poll(input_keyboard_event_t *out);

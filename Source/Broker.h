@@ -33,6 +33,7 @@ typedef enum {
     BROKER_REMOTE_LOGIN,
     BROKER_VOLUME_UNLOCK,
     BROKER_NETWORK_SHARE,
+    BROKER_SWITCH_USER,
 } broker_operation_t;
 
 typedef enum {
@@ -64,6 +65,7 @@ typedef struct {
 } broker_request_t;
 
 broker_result_t broker_verify(const char *own_password);
+broker_result_t broker_switch_user(void);
 broker_result_t broker_set_password(const char *own_password, const char *new_password);
 broker_result_t broker_add_account(const char *name, const char *password);
 broker_result_t broker_remove_account(const char *own_password, const char *name, bool with_files);

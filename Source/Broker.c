@@ -77,6 +77,12 @@ broker_result_t broker_verify(const char *own_password)
     return ask(&request);
 }
 
+broker_result_t broker_switch_user(void)
+{
+    broker_request_t request = {.operation = BROKER_SWITCH_USER};
+    return ask(&request);
+}
+
 broker_result_t broker_set_password(const char *own_password, const char *new_password)
 {
     broker_request_t request = {.operation = BROKER_SET_PASSWORD};
