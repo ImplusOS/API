@@ -511,7 +511,7 @@ static const phrase_t g_phrases[] = {
     {"言語", "Language"},
     {"この解像度には切り替えられませんでした。", "Could not switch to this resolution."},
     {"文字と部品の大きさ", "Size of text and controls"},
-    {"Linux のアプリは、次に起動したときから変わります。", "Linux apps change the next time they start."},
+    {"一部の Linux のアプリは、次に起動したときから変わります。", "Some Linux apps change the next time they start."},
     {"標準", "Default"},
     {"%u 秒後に元の解像度へ戻ります", "Reverting in %u seconds"},
     {"この解像度を使いますか?", "Keep this resolution?"},

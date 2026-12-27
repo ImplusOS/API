@@ -17,6 +17,7 @@
 #include "WM_Protocol.h"
 #include "X11Wire.h"
 #include "XClipboard.h"
+#include "XSettings.h"
 
 #define X_UNSCALED_DPI 96u
 #define XORG_PATH "/usr/bin/Xorg"
@@ -248,16 +249,15 @@ static void apply_keyboard_layout(void)
     }
 }
 
+static uint32_t g_published_scale;
+
 static void publish_scale(void)
 {
     desktop_settings_t settings;
-    char text[64];
     (void)settings_load(&settings);
-    if (settings.scale == SETTINGS_SCALE_MIN) return;
-    const int n = snprintf(text, sizeof(text), "Xft.dpi:\t%u\n",
-                           (unsigned)(X_UNSCALED_DPI * settings.scale / 100u));
-    x11_set_property_bytes(&g_x, g_x.root, X11_ATOM_RESOURCE_MANAGER, X11_ATOM_STRING,
-                           (const uint8_t *)text, (uint32_t)n);
+    if (settings.scale == g_published_scale) return;
+    g_published_scale = settings.scale;
+    xsettings_publish_dpi(&g_x, X_UNSCALED_DPI * settings.scale / 100u);
 }
 
 int32_t xsession_open(xsession_t *session, const char *title,
@@ -333,6 +333,8 @@ int32_t xsession_open(xsession_t *session, const char *title,
         serial_write_string("[xsession] another window manager owns the server\n");
     }
     apply_keyboard_layout();
+    xsettings_open(&g_x);
+    g_published_scale = 0u;
     publish_scale();
     xclipboard_open(&g_x);
     A_WM_PROTOCOLS     = x11_intern_atom(&g_x, "WM_PROTOCOLS", false);
@@ -932,7 +934,10 @@ static bool forward_input(void)
         x_focus(w);
         type_text(text);
     }
-    if (window_settings_changed()) apply_keyboard_layout();
+    if (window_settings_changed()) {
+        apply_keyboard_layout();
+        publish_scale();
+    }
 
     while (window_input_keyboard_poll_from(&key, &wid) > 0) {
         forwarded = true;
