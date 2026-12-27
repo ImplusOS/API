@@ -32,6 +32,7 @@ typedef enum {
     BROKER_VOLUME_CHECK,
     BROKER_REMOTE_LOGIN,
     BROKER_VOLUME_UNLOCK,
+    BROKER_NETWORK_SHARE,
 } broker_operation_t;
 
 typedef enum {
@@ -79,6 +80,7 @@ typedef struct {
 } broker_storage_t;
 
 broker_result_t broker_switch_firewall(const char *own_password, bool on);
+broker_result_t broker_switch_sharing(const char *own_password, bool on);
 broker_result_t broker_switch_remote_login(const char *own_password, bool on);
 broker_result_t broker_change_port(const char *own_password, uint8_t protocol, uint16_t port,
                                    bool allow);

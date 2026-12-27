@@ -7,6 +7,7 @@
 #define FIREWALL_ADDRESS_BYTES 16u
 #define FIREWALL_TCP          6u
 #define FIREWALL_UDP          17u
+#define FIREWALL_NAME_BYTES   16u
 #define FIREWALL_FILE         "/home/.firewall.conf"
 
 typedef struct {
@@ -24,8 +25,9 @@ typedef struct {
     uint32_t rule_count;
     uint64_t blocked;
     firewall_rule_t rules[FIREWALL_RULES_MAX];
+    char     shared[FIREWALL_NAME_BYTES];
 } firewall_state_t;
-_Static_assert(sizeof(firewall_state_t) == 1552u, "firewall_state_t must match the kernel's");
+_Static_assert(sizeof(firewall_state_t) == 1568u, "firewall_state_t must match the kernel's");
 
 int32_t firewall_get(firewall_state_t *out);
 int32_t firewall_set(const firewall_state_t *state);

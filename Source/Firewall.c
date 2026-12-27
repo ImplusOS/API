@@ -107,6 +107,9 @@ bool firewall_load(firewall_state_t *out)
         const uint32_t count = split(line, words);
         if (count == 2u && strcmp(words[0], "enabled") == 0) {
             out->enabled = strcmp(words[1], "no") != 0 ? 1u : 0u;
+        } else if (count == 2u && strcmp(words[0], "share") == 0) {
+            good = strlen(words[1]) < sizeof(out->shared);
+            if (good) strcpy(out->shared, words[1]);
         } else if (count != 0u) {
             good = out->rule_count < FIREWALL_RULES_MAX &&
                    parse_rule(words, count, &out->rules[out->rule_count]);
@@ -149,6 +152,9 @@ bool firewall_save(const firewall_state_t *state)
     char *text = malloc(FILE_BYTES_MAX);
     if (text == NULL) return false;
     int used = snprintf(text, FILE_BYTES_MAX, "enabled %s\n", state->enabled != 0u ? "yes" : "no");
+    if (state->shared[0] != '\0') {
+        used += snprintf(text + used, FILE_BYTES_MAX - (size_t)used, "share %s\n", state->shared);
+    }
     for (uint32_t i = 0u; i < state->rule_count && i < FIREWALL_RULES_MAX; ++i) {
         used += describe_rule(&state->rules[i], text + used, FILE_BYTES_MAX - (size_t)used);
     }

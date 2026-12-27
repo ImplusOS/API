@@ -139,6 +139,11 @@ broker_result_t broker_switch_firewall(const char *own_password, bool on)
     return ask_switch(BROKER_FIREWALL_SWITCH, own_password, on);
 }
 
+broker_result_t broker_switch_sharing(const char *own_password, bool on)
+{
+    return ask_switch(BROKER_NETWORK_SHARE, own_password, on);
+}
+
 broker_result_t broker_switch_remote_login(const char *own_password, bool on)
 {
     return ask_switch(BROKER_REMOTE_LOGIN, own_password, on);
