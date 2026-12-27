@@ -192,7 +192,9 @@ int32_t broker_begin_storage(const char *own_password, const broker_storage_t *c
     if (!put(request.fs_type, sizeof(request.fs_type), change->fs_type) ||
         !put(request.label, sizeof(request.label), change->label) ||
         (change->passphrase != NULL &&
-         !put(request.new_password, sizeof(request.new_password), change->passphrase))) {
+         !put(request.new_password, sizeof(request.new_password), change->passphrase)) ||
+        (change->old_passphrase != NULL &&
+         !put(request.text, sizeof(request.text), change->old_passphrase))) {
         memset(&request, 0, sizeof(request));
         return -1;
     }

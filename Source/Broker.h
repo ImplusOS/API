@@ -34,6 +34,7 @@ typedef enum {
     BROKER_VOLUME_UNLOCK,
     BROKER_NETWORK_SHARE,
     BROKER_SWITCH_USER,
+    BROKER_VOLUME_CHANGE_KEY,
 } broker_operation_t;
 
 typedef enum {
@@ -79,6 +80,7 @@ typedef struct {
     const char        *fs_type;
     const char        *label;
     const char        *passphrase;
+    const char        *old_passphrase;
 } broker_storage_t;
 
 broker_result_t broker_switch_firewall(const char *own_password, bool on);

@@ -52,5 +52,6 @@ int32_t volume_unmount(uint32_t id);
 int32_t volume_unlock(uint32_t id, const volume_key_t *key);
 int32_t volume_lock(uint32_t id);
 int32_t volume_enclosing(uint32_t id);
+int32_t volume_make_root(uint32_t id);
 int32_t volume_format(uint32_t id, const char *fs_type, const char *label);
 int32_t volume_rescan(uint32_t mount_new);
