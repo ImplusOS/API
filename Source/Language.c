@@ -49,6 +49,8 @@ static const phrase_t g_phrases[] = {
     {"パスフレーズ…", "Passphrase…"},
     {"暗号化 (LUKS)・開いています", "Encrypted (LUKS), open"},
     {"暗号化 (LUKS)", "Encrypted (LUKS)"},
+    {"BitLocker・開いています", "BitLocker, open"},
+    {"BitLocker の回復キー (48 桁) でも開けます。", "The BitLocker recovery key (48 digits) works too."},
     {"開く…", "Open…"},
     {"閉じる", "Close"},
     {"リモートログイン", "Remote login"},
