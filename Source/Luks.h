@@ -99,6 +99,7 @@ void          luks_choose_kdf(luks_kdf_t *kdf, uint64_t free_memory, uint64_t (*
 luks_status_t luks_create(const luks_device_t *device, luks_header_t *header, const char *label,
                           const luks_kdf_t *kdf, const luks_secret_t *secret,
                           luks_random_t random, volume_key_t *key);
+int32_t       luks_find_slot(const luks_header_t *header, uint32_t id);
 int32_t       luks_add_slot(const luks_device_t *device, luks_header_t *header,
                             const volume_key_t *key, const luks_kdf_t *kdf,
                             const luks_secret_t *secret, luks_random_t random);

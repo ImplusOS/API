@@ -180,6 +180,12 @@ broker_result_t broker_eject_volume(uint32_t id)
     return ask(&request);
 }
 
+broker_result_t broker_volume_opens_itself(uint32_t id)
+{
+    broker_request_t request = {.operation = BROKER_VOLUME_AUTO_STATE, .target = id};
+    return ask(&request);
+}
+
 int32_t broker_begin_storage(const char *own_password, const broker_storage_t *change)
 {
     broker_request_t request = {

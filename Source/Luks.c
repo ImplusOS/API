@@ -672,6 +672,16 @@ static luks_status_t fill_area(const luks_device_t *device, const luks_slot_t *s
     return status;
 }
 
+int32_t luks_find_slot(const luks_header_t *header, uint32_t id)
+{
+    for (uint32_t i = 0u; i < LUKS_SLOTS; ++i) {
+        if (header->slots[i].used && header->slots[i].id == id) {
+            return (int32_t)i;
+        }
+    }
+    return -1;
+}
+
 int32_t luks_add_slot(const luks_device_t *device, luks_header_t *header, const volume_key_t *key,
                       const luks_kdf_t *kdf, const luks_secret_t *secret, luks_random_t random)
 {

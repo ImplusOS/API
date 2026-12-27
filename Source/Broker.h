@@ -35,6 +35,9 @@ typedef enum {
     BROKER_NETWORK_SHARE,
     BROKER_SWITCH_USER,
     BROKER_VOLUME_CHANGE_KEY,
+    BROKER_VOLUME_AUTO_STATE,
+    BROKER_VOLUME_AUTO_ON,
+    BROKER_VOLUME_AUTO_OFF,
 } broker_operation_t;
 
 typedef enum {
@@ -47,6 +50,7 @@ typedef enum {
     BROKER_REPAIRED,
     BROKER_WRONG_KEY,
     BROKER_UNSUPPORTED,
+    BROKER_NOT_SET,
     BROKER_WORKING,
     BROKER_UNREACHABLE,
 } broker_result_t;
@@ -90,5 +94,6 @@ broker_result_t broker_change_port(const char *own_password, uint8_t protocol, u
                                    bool allow);
 broker_result_t broker_mount_volume(uint32_t id);
 broker_result_t broker_eject_volume(uint32_t id);
+broker_result_t broker_volume_opens_itself(uint32_t id);
 int32_t broker_begin_storage(const char *own_password, const broker_storage_t *change);
 broker_result_t broker_poll_storage(int32_t *request);
