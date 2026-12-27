@@ -24,6 +24,7 @@ int32_t file_opendir(const char *path);
 int32_t file_readdir(int32_t dir_handle, file_dirent_t *out_entry);
 int32_t file_closedir(int32_t dir_handle);
 int32_t file_unlink(const char *path);
+int32_t folder_serve(int32_t device, const char *target, const char *source);
 int32_t file_rename(const char *old_path, const char *new_path);
 
 typedef struct {
