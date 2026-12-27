@@ -6,18 +6,24 @@
 #include <string.h>
 
 #define POLL_MS       200u
-#define TARGET_COUNT  4u
+#define TARGETS_MAX   5u
 
 static struct {
     uint32_t window;
-    uint32_t clipboard, targets, utf8, mime, incr, property;
+    uint32_t clipboard, targets, utf8, mime, png, incr, property;
     uint8_t  first_event;
     bool     watching;
     uint64_t serial;
     uint64_t polled_ms;
     bool     receiving;
+    bool     wants_text, wants_png;
+    uint32_t asked, asked_time;
+    uint8_t *part;
+    uint32_t part_size;
     uint8_t *text;
-    uint32_t size;
+    uint32_t text_size;
+    uint8_t *image;
+    uint32_t image_size;
 } g;
 
 static uint32_t get_u32(const uint8_t *p)
@@ -28,10 +34,13 @@ static uint32_t get_u32(const uint8_t *p)
 
 static void forget_received(void)
 {
+    free(g.part);
     free(g.text);
-    g.text = NULL;
-    g.size = 0u;
-    g.receiving = false;
+    free(g.image);
+    g.part = g.text = g.image = NULL;
+    g.part_size = g.text_size = g.image_size = 0u;
+    g.receiving = g.wants_text = g.wants_png = false;
+    g.asked = 0u;
 }
 
 void xclipboard_open(x11_conn_t *c)
@@ -43,6 +52,7 @@ void xclipboard_open(x11_conn_t *c)
     g.targets = x11_intern_atom(c, "TARGETS", false);
     g.utf8 = x11_intern_atom(c, "UTF8_STRING", false);
     g.mime = x11_intern_atom(c, "text/plain;charset=utf-8", false);
+    g.png = x11_intern_atom(c, "image/png", false);
     g.incr = x11_intern_atom(c, "INCR", false);
     g.property = x11_intern_atom(c, "IMPLUSOS_CLIPBOARD", false);
     if (x11_find_extension(c, "XFIXES", &opcode, &g.first_event)) {
@@ -68,12 +78,22 @@ static void answer_request(x11_conn_t *c, const uint8_t *event)
     if (property == 0u) property = target;
     bool done = false;
     if (target == g.targets) {
-        const uint32_t list[TARGET_COUNT] = {g.targets, g.utf8, g.mime, X11_ATOM_STRING};
-        x11_change_property32(c, requestor, property, X11_ATOM_ATOM, list, TARGET_COUNT);
+        uint32_t list[TARGETS_MAX] = {g.targets};
+        uint32_t count = 1u;
+        bool text, png;
+        (void)clipboard_offers(&text, &png);
+        if (text) {
+            list[count++] = g.utf8;
+            list[count++] = g.mime;
+            list[count++] = X11_ATOM_STRING;
+        }
+        if (png) list[count++] = g.png;
+        x11_change_property32(c, requestor, property, X11_ATOM_ATOM, list, count);
         done = true;
-    } else if (target == g.utf8 || target == g.mime || target == X11_ATOM_STRING) {
+    } else if (target == g.utf8 || target == g.mime || target == X11_ATOM_STRING ||
+               target == g.png) {
         size_t length = 0u;
-        char *text = clipboard_get_text(&length);
+        void *text = target == g.png ? clipboard_get_png(&length) : clipboard_get_text(&length);
         if (text != NULL) {
             x11_set_property_bytes(c, requestor, property, target, (const uint8_t *)text,
                                    (uint32_t)length);
@@ -86,11 +106,58 @@ static void answer_request(x11_conn_t *c, const uint8_t *event)
 
 static void keep_received(void)
 {
-    if (g.size != 0u) {
-        const uint64_t serial = clipboard_set_text((const char *)g.text, g.size);
-        if (serial != 0u) g.serial = serial;
-    }
+    const clipboard_content_t content = {
+        .text = g.text, .text_length = g.text_size, .png = g.image, .png_length = g.image_size,
+    };
+    const uint64_t serial = clipboard_set(&content);
+    if (serial != 0u) g.serial = serial;
     forget_received();
+}
+
+static void ask(x11_conn_t *c, uint32_t target)
+{
+    g.asked = target;
+    x11_convert_selection(c, g.window, g.clipboard, target, g.property, g.asked_time);
+}
+
+static void ask_next(x11_conn_t *c)
+{
+    if (g.wants_text) {
+        g.wants_text = false;
+        ask(c, g.utf8);
+    } else if (g.wants_png) {
+        g.wants_png = false;
+        ask(c, g.png);
+    } else {
+        keep_received();
+    }
+}
+
+static void read_targets(void)
+{
+    for (uint32_t at = 0u; at + 4u <= g.part_size; at += 4u) {
+        const uint32_t target = get_u32(g.part + at);
+        if (target == g.utf8 || target == g.mime) g.wants_text = true;
+        if (target == g.png) g.wants_png = true;
+    }
+}
+
+static void finish_part(x11_conn_t *c)
+{
+    g.receiving = false;
+    if (g.asked == g.targets) {
+        read_targets();
+        free(g.part);
+    } else if (g.asked == g.png) {
+        g.image = g.part;
+        g.image_size = g.part_size;
+    } else {
+        g.text = g.part;
+        g.text_size = g.part_size;
+    }
+    g.part = NULL;
+    g.part_size = 0u;
+    ask_next(c);
 }
 
 static void take_part(x11_conn_t *c, bool first)
@@ -98,24 +165,36 @@ static void take_part(x11_conn_t *c, bool first)
     uint32_t type = 0u;
     uint32_t size = 0u;
     uint8_t *part = x11_take_property(c, g.window, g.property, CLIPBOARD_MAX, &type, &size);
-    if (part == NULL) {
-        forget_received();
-        return;
-    }
-    if (first && type == g.incr) {
+    if (part != NULL && first && type == g.incr) {
         free(part);
         g.receiving = true;
         return;
     }
-    uint8_t *all = size != 0u && g.size + size <= CLIPBOARD_MAX
-                       ? realloc(g.text, (size_t)g.size + size) : NULL;
+    const bool fits = part != NULL && g.part_size + size <= CLIPBOARD_MAX;
+    uint8_t *all = fits && size != 0u ? realloc(g.part, (size_t)g.part_size + size) : NULL;
     if (all != NULL) {
-        memcpy(all + g.size, part, size);
-        g.text = all;
-        g.size += size;
+        memcpy(all + g.part_size, part, size);
+        g.part = all;
+        g.part_size += size;
+    } else if (part == NULL || size != 0u) {
+        free(g.part);
+        g.part = NULL;
+        g.part_size = 0u;
+        size = 0u;
     }
     free(part);
-    if (first || size == 0u) keep_received();
+    if (first || size == 0u) finish_part(c);
+}
+
+static void answer_came(x11_conn_t *c, const uint8_t *event)
+{
+    if (g.asked == 0u || get_u32(event + 16) != g.asked) return;
+    if (get_u32(event + 20) == g.property) {
+        take_part(c, true);
+    } else {
+        g.wants_text = g.wants_text || g.asked == g.targets;
+        ask_next(c);
+    }
 }
 
 bool xclipboard_event(x11_conn_t *c, const uint8_t *event)
@@ -126,8 +205,8 @@ bool xclipboard_event(x11_conn_t *c, const uint8_t *event)
         const uint32_t owner = get_u32(event + 8);
         if (get_u32(event + 12) == g.clipboard && owner != 0u && owner != g.window) {
             forget_received();
-            x11_convert_selection(c, g.window, g.clipboard, g.utf8, g.property,
-                                  get_u32(event + 16));
+            g.asked_time = get_u32(event + 16);
+            ask(c, g.targets);
         }
         return true;
     }
@@ -136,7 +215,7 @@ bool xclipboard_event(x11_conn_t *c, const uint8_t *event)
         return true;
     }
     if (type == X11_SelectionNotify) {
-        if (get_u32(event + 20) == g.property) take_part(c, true);
+        answer_came(c, event);
         return true;
     }
     if (type == X11_PropertyNotify && get_u32(event + 4) == g.window) {

@@ -77,6 +77,8 @@ static void apply_line(desktop_settings_t *s, const char *key, const char *value
                                                : SETTINGS_LANGUAGE_JAPANESE;
     } else if (strcmp(key, "reduce_motion") == 0) {
         s->reduce_motion = number_in(value, 1u, 0u) != 0u;
+    } else if (strcmp(key, "sticky_keys") == 0) {
+        s->sticky_keys = number_in(value, 1u, 0u) != 0u;
     } else if (strcmp(key, "display") == 0) {
         snprintf(s->display, sizeof(s->display), "%s", value);
     }
@@ -180,10 +182,11 @@ bool settings_save(const desktop_settings_t *s)
     (void)settings_save_machine(s);
     const int own = snprintf(text + shared, sizeof(text) - (size_t)shared,
         "mode=%s\nvolume=%u\nmuted=%u\nime=%u\nwallpaper=%s\nlock_after_minutes=%u\n"
-        "reduce_motion=%u\n",
+        "reduce_motion=%u\nsticky_keys=%u\n",
         s->mode == SETTINGS_MODE_DARK ? "dark" : s->mode == SETTINGS_MODE_LIGHT ? "light" : "theme",
         (unsigned)s->volume, s->muted ? 1u : 0u, s->ime_on ? 1u : 0u,
-        s->wallpaper, (unsigned)s->lock_after_minutes, s->reduce_motion ? 1u : 0u);
+        s->wallpaper, (unsigned)s->lock_after_minutes, s->reduce_motion ? 1u : 0u,
+        s->sticky_keys ? 1u : 0u);
     if (own <= 0 || (uint32_t)(shared + own) >= sizeof(text)) return false;
     return write_settings(path, text, shared + own);
 }

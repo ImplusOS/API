@@ -35,6 +35,7 @@ typedef struct {
     uint32_t scale;
     settings_language_t language;
     bool     reduce_motion;
+    bool     sticky_keys;
 } desktop_settings_t;
 
 void settings_defaults(desktop_settings_t *out);

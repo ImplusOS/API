@@ -8,12 +8,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CLIPBOARD_MAGIC 0x50494C43u
+#define CLIPBOARD_MAGIC 0x32504C43u
 #define CLIPBOARD_NAME  "clipboard"
 
 typedef struct {
     uint32_t magic;
-    uint32_t length;
+    uint32_t text_length;
+    uint32_t png_length;
+    uint32_t reserved;
     uint64_t serial;
 } clipboard_header_t;
 
@@ -24,20 +26,28 @@ static int32_t open_clipboard(clipboard_header_t *header)
     const int32_t fd = file_open(path, 0u);
     if (fd < 0) return -1;
     if (file_read(fd, header, sizeof(*header)) != (int64_t)sizeof(*header) ||
-        header->magic != CLIPBOARD_MAGIC || header->length > CLIPBOARD_MAX) {
+        header->magic != CLIPBOARD_MAGIC || header->text_length > CLIPBOARD_MAX ||
+        header->png_length > CLIPBOARD_MAX) {
         (void)file_close(fd);
         return -1;
     }
     return fd;
 }
 
-uint64_t clipboard_serial(void)
+uint64_t clipboard_offers(bool *text, bool *png)
 {
     clipboard_header_t header;
     const int32_t fd = open_clipboard(&header);
-    if (fd < 0) return 0u;
-    (void)file_close(fd);
-    return header.serial;
+    if (fd >= 0) (void)file_close(fd);
+    *text = fd >= 0 && header.text_length != 0u;
+    *png = fd >= 0 && header.png_length != 0u;
+    return fd >= 0 ? header.serial : 0u;
+}
+
+uint64_t clipboard_serial(void)
+{
+    bool text, png;
+    return clipboard_offers(&text, &png);
 }
 
 static bool write_all(int32_t fd, const void *data, size_t size)
@@ -52,46 +62,84 @@ static bool write_all(int32_t fd, const void *data, size_t size)
     return true;
 }
 
-uint64_t clipboard_set_text(const char *text, size_t length)
+uint64_t clipboard_set(const clipboard_content_t *content)
 {
-    if (length == 0u || length > CLIPBOARD_MAX) return 0u;
+    if ((content->text_length == 0u && content->png_length == 0u) ||
+        content->text_length > CLIPBOARD_MAX || content->png_length > CLIPBOARD_MAX) {
+        return 0u;
+    }
     const int32_t self = process_get_current_pid();
     char path[SESSION_PATH_MAX], next[SESSION_PATH_MAX + 16u];
     if (!session_runtime_path(CLIPBOARD_NAME, path, sizeof(path))) return 0u;
     snprintf(next, sizeof(next), "%s.%d", path, (int)self);
     const clipboard_header_t header = {
         .magic = CLIPBOARD_MAGIC,
-        .length = (uint32_t)length,
+        .text_length = (uint32_t)content->text_length,
+        .png_length = (uint32_t)content->png_length,
         .serial = (get_uptime_ms() << 16) | ((uint64_t)self & 0xFFFFu),
     };
     const int32_t fd = file_creat(next);
     if (fd < 0) return 0u;
-    const bool written = write_all(fd, &header, sizeof(header)) && write_all(fd, text, length);
+    const bool written = write_all(fd, &header, sizeof(header)) &&
+                         write_all(fd, content->text, content->text_length) &&
+                         write_all(fd, content->png, content->png_length);
     (void)file_close(fd);
     if (!written || file_rename(next, path) < 0) {
         (void)file_unlink(next);
         return 0u;
     }
+    if (content->png_length != 0u &&
+        session_runtime_path(CLIPBOARD_FILES_NAME, path, sizeof(path))) {
+        (void)file_unlink(path);
+    }
     return header.serial;
 }
 
-char *clipboard_get_text(size_t *length)
+uint64_t clipboard_set_text(const char *text, size_t length)
+{
+    const clipboard_content_t content = {.text = text, .text_length = length};
+    return clipboard_set(&content);
+}
+
+void clipboard_clear(void)
+{
+    char path[SESSION_PATH_MAX];
+    if (session_runtime_path(CLIPBOARD_NAME, path, sizeof(path))) (void)file_unlink(path);
+}
+
+static char *read_part(bool png, size_t *length)
 {
     clipboard_header_t header;
     const int32_t fd = open_clipboard(&header);
     if (fd < 0) return NULL;
-    char *text = malloc((size_t)header.length + 1u);
+    const size_t size = png ? header.png_length : header.text_length;
+    char *part = size != 0u ? malloc(size + 1u) : NULL;
     size_t got = 0u;
-    while (text != NULL && got < header.length) {
-        const int64_t n = file_read(fd, text + got, header.length - got);
+    if (part != NULL && png &&
+        file_seek(fd, (int64_t)(sizeof(header) + header.text_length), 0) < 0) {
+        free(part);
+        part = NULL;
+    }
+    while (part != NULL && got < size) {
+        const int64_t n = file_read(fd, part + got, size - got);
         if (n <= 0) break;
         got += (size_t)n;
     }
     (void)file_close(fd);
-    if (text == NULL) return NULL;
-    text[got] = '\0';
+    if (part == NULL) return NULL;
+    part[got] = '\0';
     if (length != NULL) *length = got;
-    return text;
+    return part;
+}
+
+char *clipboard_get_text(size_t *length)
+{
+    return read_part(false, length);
+}
+
+void *clipboard_get_png(size_t *length)
+{
+    return read_part(true, length);
 }
 
 bool clipboard_get_line(char *out, size_t capacity)
