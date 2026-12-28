@@ -6,6 +6,7 @@
 #include "Serial.h"
 #include "Language.h"
 #include "Settings.h"
+#include "TextFace.h"
 #include "Window.h"
 #include "WM_Protocol.h"
 
@@ -24,18 +25,6 @@ static void *ui_realloc(void *p, size_t old_size, size_t new_size)
     if (q) free(p);
     return q;
 }
-
-#define STB_TRUETYPE_IMPLEMENTATION
-#define STBTT_STATIC
-#define STBTT_malloc(x, u) ((void)(u), malloc(x))
-#define STBTT_free(x, u)   ((void)(u), free(x))
-#define STBTT_fmod(x, y)   fmod(x, y)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wconversion"
-#pragma GCC diagnostic ignored "-Wsign-conversion"
-#pragma GCC diagnostic ignored "-Wunused-function"
-#include "Header/stb_truetype.h"
-#pragma GCC diagnostic pop
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wconversion"
@@ -109,24 +98,7 @@ static uint8_t *read_file(const char *path, uint32_t max, uint32_t *out_size)
     return buf;
 }
 
-static stbtt_fontinfo g_font;
-static bool           g_font_ok;
-
-static void font_init(void)
-{
-    static const char *const paths[] = {
-        "/Userland/com.ImplusOS.windowmanager/Resource/Fonts/NotoSansJP-Regular.ttf",
-        "/BootManager/Resource/Fonts/NotoSansJP-Regular.ttf",
-    };
-    for (unsigned i = 0; i < 2 && !g_font_ok; ++i) {
-        uint32_t size = 0;
-        uint8_t *buf = read_file(paths[i], 64u * 1024u * 1024u, &size);
-        if (!buf) continue;
-        int off = stbtt_GetFontOffsetForIndex(buf, 0);
-        if (off >= 0 && stbtt_InitFont(&g_font, buf, off)) g_font_ok = true;
-        else free(buf);
-    }
-}
+static text_face_t *g_face;
 
 static inline uint32_t blend(uint32_t s, uint32_t d)
 {
@@ -158,24 +130,72 @@ static void fill(ui_canvas_t *c, int x, int y, int w, int h, uint32_t col)
     }
 }
 
+static float corner_coverage(int col, int row, int w, int h, float r)
+{
+    const float px = (float)col + 0.5f, py = (float)row + 0.5f;
+    const float cx = px < r ? r : px > (float)w - r ? (float)w - r : px;
+    const float cy = py < r ? r : py > (float)h - r ? (float)h - r : py;
+    const float dx = px - cx, dy = py - cy;
+    if (dx == 0.0f || dy == 0.0f) return 1.0f;
+    const float inside = r + 0.5f - sqrtf(dx * dx + dy * dy);
+    return inside <= 0.0f ? 0.0f : inside >= 1.0f ? 1.0f : inside;
+}
+
+static uint32_t faded(uint32_t col, float coverage)
+{
+    const uint32_t a = (uint32_t)((float)(col >> 24) * coverage + 0.5f);
+    return (a << 24) | (col & 0x00FFFFFFu);
+}
+
+static int corner_radius(int w, int h, int r)
+{
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    return r > 0 ? r : 0;
+}
+
 static void round_rect(ui_canvas_t *c, int x, int y, int w, int h, int r, uint32_t col)
 {
     if (w <= 0 || h <= 0) return;
-    if (r * 2 > w) r = w / 2;
-    if (r * 2 > h) r = h / 2;
-    if (r < 1) { fill(c, x, y, w, h, col); return; }
-    fill(c, x + r, y, w - 2 * r, h, col);
-    fill(c, x, y + r, r, h - 2 * r, col);
-    fill(c, x + w - r, y + r, r, h - 2 * r, col);
-    for (int j = 0; j < r; ++j)
+    r = corner_radius(w, h, r);
+    fill(c, x, y + r, w, h - 2 * r, col);
+    for (int j = 0; j < r; ++j) {
+        const int bottom = h - 1 - j;
+        fill(c, x + r, y + j, w - 2 * r, 1, col);
+        fill(c, x + r, y + bottom, w - 2 * r, 1, col);
         for (int i = 0; i < r; ++i) {
-            int dx = r - 1 - i, dy = r - 1 - j;
-            if (dx * dx + dy * dy > r * r) continue;
-            put(c, x + i, y + j, col);
-            put(c, x + w - 1 - i, y + j, col);
-            put(c, x + i, y + h - 1 - j, col);
-            put(c, x + w - 1 - i, y + h - 1 - j, col);
+            const uint32_t part = faded(col, corner_coverage(i, j, w, h, (float)r));
+            put(c, x + i, y + j, part);
+            put(c, x + w - 1 - i, y + j, part);
+            put(c, x + i, y + bottom, part);
+            put(c, x + w - 1 - i, y + bottom, part);
         }
+    }
+}
+
+static void round_stroke(ui_canvas_t *c, int x, int y, int w, int h, int r, int th, uint32_t col)
+{
+    if (w <= 2 * th || h <= 2 * th) { round_rect(c, x, y, w, h, r, col); return; }
+    r = corner_radius(w, h, r);
+    const int edge = r > th ? r : th;
+    fill(c, x + edge, y, w - 2 * edge, th, col);
+    fill(c, x + edge, y + h - th, w - 2 * edge, th, col);
+    fill(c, x, y + edge, th, h - 2 * edge, col);
+    fill(c, x + w - th, y + edge, th, h - 2 * edge, col);
+    const float hole = r > th ? (float)(r - th) : 0.0f;
+    for (int j = 0; j < edge; ++j) {
+        for (int i = 0; i < edge; ++i) {
+            float cover = corner_coverage(i, j, w, h, (float)r);
+            if (i >= th && j >= th)
+                cover -= corner_coverage(i - th, j - th, w - 2 * th, h - 2 * th, hole);
+            if (cover <= 0.0f) continue;
+            const uint32_t part = faded(col, cover);
+            put(c, x + i, y + j, part);
+            put(c, x + w - 1 - i, y + j, part);
+            put(c, x + i, y + h - 1 - j, part);
+            put(c, x + w - 1 - i, y + h - 1 - j, part);
+        }
+    }
 }
 
 static void frame(ui_canvas_t *c, int x, int y, int w, int h, uint32_t col)
@@ -200,77 +220,32 @@ static void line(ui_canvas_t *c, int x0, int y0, int x1, int y1, int th, uint32_
     }
 }
 
-static int next_cp(const unsigned char **pp)
-{
-    const unsigned char *p = *pp;
-    int cp = *p;
-    if (cp < 0x80) p += 1;
-    else if ((cp & 0xE0) == 0xC0 && p[1]) {
-        cp = ((cp & 0x1F) << 6) | (p[1] & 0x3F); p += 2;
-    } else if ((cp & 0xF0) == 0xE0 && p[1] && p[2]) {
-        cp = ((cp & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); p += 3;
-    } else p += 1;
-    *pp = p;
-    return cp;
-}
+static uint32_t whole_pixels(float px) { return px > 0.0f ? (uint32_t)(px + 0.5f) : 0u; }
 
-static int text_w_n(const char *s, int n, float px)
+static void glyph(ui_canvas_t *c, int x, int y, const text_glyph_t *g, uint32_t col)
 {
-    if (!g_font_ok || !s) return 0;
-    float sc = stbtt_ScaleForPixelHeight(&g_font, px);
-    const unsigned char *p = (const unsigned char *)s;
-    const unsigned char *end = n < 0 ? NULL : p + n;
-
-    float w = 0.0f;
-    int prev = 0;
-    while (*p && (!end || p < end)) {
-        int cp = next_cp(&p);
-        if (prev) w += (float)stbtt_GetCodepointKernAdvance(&g_font, prev, cp) * sc;
-        int adv, lsb;
-        stbtt_GetCodepointHMetrics(&g_font, cp, &adv, &lsb);
-        w += (float)adv * sc;
-        prev = cp;
-    }
-    return (int)(w + 0.5f);
-}
-
-static void glyph(ui_canvas_t *c, int x, int y, int cp, float sc, uint32_t col)
-{
-    int x0, y0, x1, y1;
-    stbtt_GetCodepointBitmapBox(&g_font, cp, sc, sc, &x0, &y0, &x1, &y1);
-    int bw = x1 - x0, bh = y1 - y0;
-    if (bw <= 0 || bh <= 0) return;
-    uint8_t *bm = malloc((size_t)(bw * bh));
-    if (!bm) return;
-    stbtt_MakeCodepointBitmap(&g_font, bm, bw, bh, bw, sc, sc, cp);
-    uint32_t rgb = col & 0x00FFFFFFu, ca = col >> 24;
-    for (int j = 0; j < bh; ++j)
-        for (int i = 0; i < bw; ++i) {
-            uint32_t a = bm[j * bw + i] * ca / 255u;
-            if (a) put(c, x + x0 + i, y + y0 + j, (a << 24) | rgb);
+    const uint32_t rgb = col & 0x00FFFFFFu, ca = col >> 24;
+    for (int j = 0; j < g->height; ++j) {
+        for (int i = 0; i < g->width; ++i) {
+            const uint32_t a = g->coverage[j * g->width + i] * ca / 255u;
+            if (a) put(c, x + i, y + j, (a << 24) | rgb);
         }
-    free(bm);
+    }
 }
 
 static void text(ui_canvas_t *c, int x, int top, const char *s, float px,
-                 uint32_t col, int clip_w)
+                 uint32_t col, int clip_w, uint32_t weight)
 {
-    if (!g_font_ok || !s) return;
-    float sc = stbtt_ScaleForPixelHeight(&g_font, px);
-    int asc, desc, gap;
-    stbtt_GetFontVMetrics(&g_font, &asc, &desc, &gap);
-    int baseline = top + (int)((float)asc * sc);
-    float pen = (float)x;
-    int prev = 0;
-    for (const unsigned char *p = (const unsigned char *)s; *p;) {
-        int cp = next_cp(&p);
-        int adv, lsb;
-        stbtt_GetCodepointHMetrics(&g_font, cp, &adv, &lsb);
-        if (clip_w > 0 && pen + (float)adv * sc > (float)(x + clip_w) + 0.5f) break;
-        if (prev) pen += (float)stbtt_GetCodepointKernAdvance(&g_font, prev, cp) * sc;
-        if (cp != ' ') glyph(c, (int)(pen + 0.5f), baseline, cp, sc, col);
-        pen += (float)adv * sc;
-        prev = cp;
+    if (!g_face || !s) return;
+    const uint32_t pixels = whole_pixels(px);
+    const int baseline = top + text_face_baseline(g_face, pixels);
+    int pen = x;
+    while (*s && pen < c->cx1) {
+        const text_glyph_t *g = text_face_glyph(g_face, text_next_codepoint(&s), pixels, weight);
+        if (!g) continue;
+        if (clip_w > 0 && pen + g->advance > x + clip_w) break;
+        if (g->coverage) glyph(c, pen + g->left, baseline + g->top, g, col);
+        pen += g->advance;
     }
 }
 
@@ -300,6 +275,10 @@ static const char *const k_icon_file[UI_ICON_COUNT] = {
     [UI_ICON_LINK]     = "link",         [UI_ICON_TERMINAL] = "terminal",
     [UI_ICON_INFO]     = "info",         [UI_ICON_WARNING]  = "warning",
     [UI_ICON_ERROR]    = "error",        [UI_ICON_POWER]    = "power_settings_new",
+    [UI_ICON_SOUND]    = "volume_up",    [UI_ICON_KEYBOARD] = "keyboard",
+    [UI_ICON_CLOCK]    = "schedule",     [UI_ICON_PERSON]   = "person",
+    [UI_ICON_GLOBE]    = "public",       [UI_ICON_ACCESS]   = "accessibility_new",
+    [UI_ICON_LOOK]     = "palette",
 };
 
 static struct { uint8_t *alpha; int w, h; bool tried; } g_icons[UI_ICON_COUNT];
@@ -376,6 +355,16 @@ void ui_draw_round(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
     round_rect(&d, r.x, r.y, r.w, r.h, to_pixels(radius), col);
 }
 
+void ui_draw_stroke(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
+                    int32_t radius, int32_t thickness, uint32_t col)
+{
+    if (!c || w <= 0 || h <= 0) return;
+    ui_canvas_t d = on_device(c);
+    const device_rect_t r = device_rect(c, x, y, w, h);
+    round_stroke(&d, r.x, r.y, r.w, r.h, to_pixels(radius),
+                 at_least_one(to_pixels(thickness)), col);
+}
+
 void ui_draw_frame(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t col)
 {
     if (!c || w <= 0 || h <= 0) return;
@@ -393,13 +382,88 @@ void ui_draw_line(ui_canvas_t *c, int32_t x0, int32_t y0, int32_t x1, int32_t y1
          to_pixels(c->oy + y1), at_least_one(to_pixels(th)), col);
 }
 
-void ui_draw_text(ui_canvas_t *c, int32_t x, int32_t y, const char *s, float px,
-                  uint32_t col, int32_t clip_w)
+void ui_draw_text_weight(ui_canvas_t *c, int32_t x, int32_t y, const char *s, float px,
+                         uint32_t col, int32_t clip_w, uint32_t weight)
 {
     if (!c) return;
     ui_canvas_t d = on_device(c);
     text(&d, to_pixels(c->ox + x), to_pixels(c->oy + y), s, font_pixels(px), col,
-         to_pixels(clip_w));
+         to_pixels(clip_w), weight);
+}
+
+void ui_draw_text(ui_canvas_t *c, int32_t x, int32_t y, const char *s, float px,
+                  uint32_t col, int32_t clip_w)
+{
+    ui_draw_text_weight(c, x, y, s, px, col, clip_w, TEXT_WEIGHT_REGULAR);
+}
+
+int32_t ui_text_top(int32_t y, int32_t h, float px)
+{
+    return y + (h - (int32_t)(px + 0.5f)) / 2;
+}
+
+void ui_draw_label(ui_canvas_t *c, int32_t x, int32_t y, int32_t h, const char *s,
+                   float px, uint32_t col, int32_t clip_w, uint32_t weight)
+{
+    ui_draw_text_weight(c, x, ui_text_top(y, h, px), s, px, col, clip_w, weight);
+}
+
+#define BUTTON_PAD  16
+#define BUTTON_ICON 18
+#define BUTTON_GAP  8
+
+int32_t ui_button_width(const char *label, ui_icon_t k)
+{
+    return ui_text_width_weight(label, THEME_FONT_BODY, TEXT_WEIGHT_MEDIUM) + BUTTON_PAD * 2 +
+           (k != UI_ICON_NONE ? BUTTON_ICON + BUTTON_GAP : 0);
+}
+
+void ui_draw_button(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
+                    const char *label, ui_icon_t k, ui_button_style_t style,
+                    bool enabled, bool pointed)
+{
+    const theme_t *t = &g_ui->theme;
+    uint32_t back = 0u, ink = t->text;
+    switch (style) {
+    case UI_BUTTON_SOFT:   back = t->accent_soft; break;
+    case UI_BUTTON_FILLED: back = t->accent; ink = t->on_accent; break;
+    case UI_BUTTON_DANGER: back = t->danger; ink = t->on_danger; break;
+    default:               break;
+    }
+    if (!enabled) {
+        if (back != 0u) back = color_alpha(t->text, THEME_HOVER_PCT);
+        ink = color_alpha(t->text, THEME_DISABLED_PCT);
+    }
+    if (back != 0u) ui_draw_round(c, x, y, w, h, THEME_RADIUS, back);
+    if (enabled && pointed)
+        ui_draw_round(c, x, y, w, h, THEME_RADIUS, color_alpha(ink, THEME_HOVER_PCT));
+    if (style == UI_BUTTON_LINED) ui_draw_stroke(c, x, y, w, h, THEME_RADIUS, 1, t->border);
+    const int32_t content = ui_button_width(label, k) - BUTTON_PAD * 2;
+    int32_t at = x + (w - content) / 2;
+    if (k != UI_ICON_NONE) {
+        ui_draw_icon(c, at, y + (h - BUTTON_ICON) / 2, BUTTON_ICON, k, ink);
+        at += BUTTON_ICON + BUTTON_GAP;
+    }
+    ui_draw_label(c, at, y, h, label, THEME_FONT_BODY, ink, x + w - at, TEXT_WEIGHT_MEDIUM);
+}
+
+void ui_draw_field(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
+                   int32_t radius, bool focused)
+{
+    const theme_t *t = &g_ui->theme;
+    ui_draw_round(c, x, y, w, h, radius, focused ? t->surface : t->surface_alt);
+    ui_draw_stroke(c, x, y, w, h, radius, focused ? 2 : 1, focused ? t->accent : t->border);
+}
+
+void ui_draw_popup(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    const theme_t *t = &g_ui->theme;
+    for (int32_t spread = 6; spread > 0; spread -= 2) {
+        ui_draw_round(c, x - spread, y - spread + 4, w + spread * 2, h + spread * 2,
+                      THEME_RADIUS + spread, color_alpha(THEME_SHADOW | 0xFF000000u, 4u));
+    }
+    ui_draw_round(c, x, y, w, h, THEME_RADIUS, t->surface);
+    ui_draw_stroke(c, x, y, w, h, THEME_RADIUS, 1, t->border);
 }
 
 void ui_draw_icon(ui_canvas_t *c, int32_t x, int32_t y, int32_t size, ui_icon_t k,
@@ -410,10 +474,15 @@ void ui_draw_icon(ui_canvas_t *c, int32_t x, int32_t y, int32_t size, ui_icon_t 
     icon(&d, to_pixels(c->ox + x), to_pixels(c->oy + y), to_pixels(size), k, col);
 }
 
+int32_t ui_text_width_weight(const char *s, float px, uint32_t weight)
+{
+    const int32_t pixels = text_face_width(g_face, s, -1, whole_pixels(font_pixels(px)), weight);
+    return (pixels * UI_SCALE_ONE + g_scale - 1) / g_scale;
+}
+
 int32_t ui_text_width(const char *s, float px)
 {
-    const int32_t pixels = text_w_n(s, -1, font_pixels(px));
-    return (pixels * UI_SCALE_ONE + g_scale - 1) / g_scale;
+    return ui_text_width_weight(s, px, TEXT_WEIGHT_REGULAR);
 }
 
 static uint32_t mix(uint32_t a, uint32_t b, uint32_t weight)
@@ -569,7 +638,7 @@ static void change_scale(void)
 ui_app_t *ui_create(uint32_t width, uint32_t height, const char *title)
 {
     if (g_ui) return g_ui;
-    font_init();
+    g_face = text_face_open();
     read_look();
     window_pixels(&width, &height);
     ui_app_t *app = calloc(1, sizeof(*app));

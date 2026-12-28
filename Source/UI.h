@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "Input.h"
+#include "TextFace.h"
 #include "Theme.h"
 
 typedef enum {
@@ -20,6 +21,8 @@ typedef enum {
     UI_ICON_CHEVRON_DOWN, UI_ICON_COMPUTER, UI_ICON_OPEN_EXTERNAL,
     UI_ICON_ARCHIVE, UI_ICON_LINK, UI_ICON_TERMINAL, UI_ICON_INFO,
     UI_ICON_WARNING, UI_ICON_ERROR, UI_ICON_POWER,
+    UI_ICON_SOUND, UI_ICON_KEYBOARD, UI_ICON_CLOCK, UI_ICON_PERSON,
+    UI_ICON_GLOBE, UI_ICON_ACCESS, UI_ICON_LOOK,
     UI_ICON_COUNT
 } ui_icon_t;
 
@@ -115,6 +118,8 @@ void ui_draw_fill(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
                   uint32_t argb);
 void ui_draw_round(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
                    int32_t radius, uint32_t argb);
+void ui_draw_stroke(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
+                    int32_t radius, int32_t thickness, uint32_t argb);
 void ui_draw_frame(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
                    uint32_t argb);
 void ui_draw_line(ui_canvas_t *c, int32_t x0, int32_t y0, int32_t x1,
@@ -122,9 +127,31 @@ void ui_draw_line(ui_canvas_t *c, int32_t x0, int32_t y0, int32_t x1,
 
 void ui_draw_text(ui_canvas_t *c, int32_t x, int32_t y, const char *text,
                   float px, uint32_t argb, int32_t clip_w);
+void ui_draw_text_weight(ui_canvas_t *c, int32_t x, int32_t y, const char *text,
+                         float px, uint32_t argb, int32_t clip_w, uint32_t weight);
+int32_t ui_text_top(int32_t y, int32_t h, float px);
+void ui_draw_label(ui_canvas_t *c, int32_t x, int32_t y, int32_t h, const char *text,
+                   float px, uint32_t argb, int32_t clip_w, uint32_t weight);
 void ui_draw_icon(ui_canvas_t *c, int32_t x, int32_t y, int32_t size,
                   ui_icon_t icon, uint32_t argb);
 int32_t ui_text_width(const char *text, float px);
+int32_t ui_text_width_weight(const char *text, float px, uint32_t weight);
+
+typedef enum {
+    UI_BUTTON_PLAIN = 0,
+    UI_BUTTON_SOFT,
+    UI_BUTTON_LINED,
+    UI_BUTTON_FILLED,
+    UI_BUTTON_DANGER,
+} ui_button_style_t;
+
+int32_t ui_button_width(const char *label, ui_icon_t icon);
+void ui_draw_button(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
+                    const char *label, ui_icon_t icon, ui_button_style_t style,
+                    bool enabled, bool pointed);
+void ui_draw_field(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
+                   int32_t radius, bool focused);
+void ui_draw_popup(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h);
 
 void ui_draw_image(ui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h,
                    const uint32_t *argb, int32_t stride);
