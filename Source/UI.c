@@ -54,6 +54,7 @@ static bool      g_running = true;
 static ui_dialog_t       *g_dialogs[UI_MAX_DIALOGS];
 static ui_pointer_state_t g_app_pointer;
 static int32_t            g_scale = UI_SCALE_ONE;
+static bool               g_reduce_motion;
 
 static int32_t to_pixels(int32_t v)
 {
@@ -591,10 +592,115 @@ static void read_look(void)
     desktop_settings_t settings;
     (void)settings_load(&settings);
     g_scale = (int32_t)settings.scale;
+    g_reduce_motion = settings.reduce_motion;
     language_set(settings.language);
 }
 
 uint32_t ui_scale(void) { return (uint32_t)g_scale; }
+
+uint64_t ui_now_ms(void) { return get_uptime_ms(); }
+
+bool ui_reduce_motion(void) { return g_reduce_motion; }
+
+static float clamp_unit(float t)
+{
+    if (t < 0.0f) return 0.0f;
+    if (t > 1.0f) return 1.0f;
+    return t;
+}
+
+float ui_ease_out_cubic(float t)
+{
+    const float inv = 1.0f - clamp_unit(t);
+    return 1.0f - inv * inv * inv;
+}
+
+float ui_ease_in_out_cubic(float t)
+{
+    const float x = clamp_unit(t);
+    if (x < 0.5f) return 4.0f * x * x * x;
+    const float inv = -2.0f * x + 2.0f;
+    return 1.0f - inv * inv * inv / 2.0f;
+}
+
+float ui_anim_progress(uint64_t start_ms, uint32_t duration_ms)
+{
+    if (g_reduce_motion || duration_ms == 0u) return 1.0f;
+    const uint64_t now = get_uptime_ms();
+    if (now <= start_ms) return 0.0f;
+    const uint64_t elapsed = now - start_ms;
+    if (elapsed >= duration_ms) return 1.0f;
+    return (float)elapsed / (float)duration_ms;
+}
+
+uint32_t ui_fade_color(uint32_t argb, float alpha)
+{
+    const float a = clamp_unit(alpha);
+    const uint32_t out = (uint32_t)((float)(argb >> 24) * a + 0.5f);
+    return (argb & 0x00FFFFFFu) | (out << 24);
+}
+
+#define UI_SCROLL_TAU_MS        50.0f
+#define UI_SCROLL_FIRST_STEP_MS 16u
+
+static float clamp_scroll_value(float value, float max)
+{
+    if (max < 0.0f) max = 0.0f;
+    if (value > max) value = max;
+    if (value < 0.0f) value = 0.0f;
+    return value;
+}
+
+bool ui_scroll_to(ui_scroll_t *scroll, float target, float max)
+{
+    if (!scroll) return false;
+    target = clamp_scroll_value(target, max);
+    if (target == scroll->target) return false;
+    scroll->target = target;
+    return true;
+}
+
+void ui_scroll_clamp(ui_scroll_t *scroll, float max)
+{
+    if (!scroll) return;
+    scroll->target = clamp_scroll_value(scroll->target, max);
+    scroll->pos = clamp_scroll_value(scroll->pos, max);
+}
+
+void ui_scroll_snap(ui_scroll_t *scroll, float value, float max)
+{
+    if (!scroll) return;
+    scroll->pos = clamp_scroll_value(value, max);
+    scroll->target = scroll->pos;
+    scroll->last_ms = 0u;
+}
+
+bool ui_scroll_step(ui_scroll_t *scroll, uint64_t now_ms)
+{
+    if (!scroll) return false;
+    float diff = scroll->target - scroll->pos;
+    if (g_reduce_motion) {
+        if (diff == 0.0f) { scroll->last_ms = 0u; return false; }
+        scroll->pos = scroll->target;
+        scroll->last_ms = 0u;
+        return true;
+    }
+    if (diff > -0.5f && diff < 0.5f) {
+        if (diff == 0.0f) { scroll->last_ms = 0u; return false; }
+        scroll->pos = scroll->target;
+        scroll->last_ms = 0u;
+        return true;
+    }
+    uint64_t dt = scroll->last_ms != 0u && now_ms > scroll->last_ms ?
+        now_ms - scroll->last_ms : 0u;
+    if (scroll->last_ms == 0u) dt = UI_SCROLL_FIRST_STEP_MS;
+    if (dt == 0u) return true;
+    if (dt > 100u) dt = 100u;
+    scroll->last_ms = now_ms;
+    const float k = (float)dt / ((float)dt + UI_SCROLL_TAU_MS);
+    scroll->pos += diff * k;
+    return true;
+}
 
 void ui_set_text_cursor(int32_t x, int32_t y, int32_t height)
 {

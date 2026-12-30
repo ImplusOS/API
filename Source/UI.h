@@ -75,6 +75,36 @@ _Noreturn void ui_run(void);
 void      ui_quit(void);
 void      ui_redraw(void);
 uint32_t  ui_scale(void);
+uint64_t  ui_now_ms(void);
+bool      ui_reduce_motion(void);
+float     ui_ease_out_cubic(float t);
+float     ui_ease_in_out_cubic(float t);
+float     ui_anim_progress(uint64_t start_ms, uint32_t duration_ms);
+uint32_t  ui_fade_color(uint32_t argb, float alpha);
+
+typedef struct {
+    float    pos;
+    float    target;
+    uint64_t last_ms;
+} ui_scroll_t;
+
+bool ui_scroll_to(ui_scroll_t *scroll, float target, float max);
+void ui_scroll_clamp(ui_scroll_t *scroll, float max);
+bool ui_scroll_step(ui_scroll_t *scroll, uint64_t now_ms);
+void ui_scroll_snap(ui_scroll_t *scroll, float value, float max);
+
+static inline void ui_scroll_reset(ui_scroll_t *scroll)
+{
+    if (!scroll) return;
+    scroll->pos = 0.0f;
+    scroll->target = 0.0f;
+    scroll->last_ms = 0u;
+}
+
+static inline int32_t ui_scroll_offset(const ui_scroll_t *scroll)
+{
+    return scroll ? (int32_t)(scroll->pos + 0.5f) : 0;
+}
 void      ui_set_text_cursor(int32_t x, int32_t y, int32_t height);
 
 typedef struct ui_dialog ui_dialog_t;
