@@ -79,6 +79,7 @@ void draw_present_rects(const display_rect_t *rects, uint32_t count);
 
 uint32_t get_display_width(void);
 uint32_t get_display_height(void);
+uint32_t get_display_stride(void);
 void *sys_get_display_framebuffer(void);
 int64_t display_get_topology(display_topology_t *out_topology);
 int64_t display_get_monitor_info(uint32_t monitor_index,

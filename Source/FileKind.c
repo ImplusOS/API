@@ -53,7 +53,7 @@ static const ext_info_t k_ext[] = {
     { ".dll",  FILE_KIND_FILE, "アプリケーション拡張" },
     { ".sys",  FILE_KIND_FILE, "システム ファイル" },
     { ".lnk",  FILE_KIND_FILE, "ショートカット" },
-    { ".ELF",  FILE_KIND_NATIVE_APP, "ImplusOS アプリケーション" },
+    { ".elf",  FILE_KIND_NATIVE_APP, "ImplusOS アプリケーション" },
     { ".so",   FILE_KIND_FILE, "共有ライブラリ" },
     { ".zip",  FILE_KIND_ARCHIVE, "圧縮 (zip 形式) フォルダー" },
     { ".7z",   FILE_KIND_ARCHIVE, "7Z ファイル" },
@@ -93,8 +93,8 @@ static const ext_info_t *ext_lookup(const char *name)
     if (dot == NULL || dot == name) return NULL;
     for (size_t i = 0; i < sizeof(k_ext) / sizeof(k_ext[0]); ++i) {
 
-        if (strcmp(k_ext[i].ext, ".ELF") == 0) {
-            if (strcmp(dot, ".ELF") == 0) return &k_ext[i];
+        if (strcmp(k_ext[i].ext, ".elf") == 0) {
+            if (strcmp(dot, ".elf") == 0) return &k_ext[i];
             continue;
         }
         if (strcasecmp(dot, k_ext[i].ext) == 0) return &k_ext[i];
